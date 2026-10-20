@@ -479,6 +479,17 @@ config/env-only, no CLI flags, same precedent as `ThinkingEffort` above.
 `GET v1beta/models` REST endpoint by hand (never went through the OpenAI SDK), so it needs no change;
 see [Two HTTP paths, not one](#two-http-paths-not-one).
 
+### OpenRouter agent
+
+`RedStar.Base.Agents.OpenRouter` (`--agent OpenRouter`, `AgentNames.OpenRouter`) is a hosted OpenAI-compatible
+gateway (default `https://openrouter.ai/api/v1`). `OpenRouterAgentFactory.Create` mirrors
+`LMStudioAgentFactory` (OpenAI SDK, `stream_options.include_usage` via `Patch`) but, like GoogleAI, has no
+no-auth mode: both the factory and `OpenRouterModelsClient` throw `InvalidOperationException` on an empty
+`Agents.OpenRouter.ApiKey`, and no `ConditionalAuthHandler` is attached to `OpenRouterHttpClient`.
+Config: `RedStar:Agents:OpenRouter:{BaseUrl,ApiKey,DefaultModel}` (`DefaultModel` is a `vendor/model` slug,
+default `openrouter/auto`). `OpenRouterModelsClient` lists `GET /models`, reporting every model as loaded.
+The response extractor is a no-op.
+
 ### Two HTTP paths, not one
 
 `ModelsClient` (Unsloth, `GET /v1/models`) and `LMStudioModelsClient` (LM Studio, `GET /api/v0/models`

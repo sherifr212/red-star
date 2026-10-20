@@ -4,6 +4,7 @@ using RedStar.Base;
 using RedStar.Base.Agents.ClaudeCode;
 using RedStar.Base.Agents.GoogleAI;
 using RedStar.Base.Agents.LMStudio;
+using RedStar.Base.Agents.OpenRouter;
 using RedStar.Base.Agents.Unsloth;
 using RedStar.Base.ModelListing;
 using RedStar.Base.Telemetry;
@@ -35,6 +36,7 @@ internal static class ModelsCommandHandler
         UnslothHttpClient? unslothHttpClient = null,
         LMStudioHttpClient? lmStudioHttpClient = null,
         GoogleAIHttpClient? googleAIHttpClient = null,
+        OpenRouterHttpClient? openRouterHttpClient = null,
         Func<RedStarOptions, IModelsClient>? modelsClientFactory = null,
         string? runId = null)
     {
@@ -48,6 +50,7 @@ internal static class ModelsCommandHandler
         var isLMStudio = string.Equals(options.Agent, AgentNames.LMStudio, StringComparison.OrdinalIgnoreCase);
         var isClaudeCode = string.Equals(options.Agent, AgentNames.ClaudeCode, StringComparison.OrdinalIgnoreCase);
         var isGoogleAI = string.Equals(options.Agent, AgentNames.GoogleAI, StringComparison.OrdinalIgnoreCase);
+        var isOpenRouter = string.Equals(options.Agent, AgentNames.OpenRouter, StringComparison.OrdinalIgnoreCase);
 
         // unslothHttpClient/lmStudioHttpClient/googleAIHttpClient are only null in tests, which always
         // supply modelsClientFactory directly and so never evaluate these lambdas; production always
@@ -58,6 +61,8 @@ internal static class ModelsCommandHandler
             ? static opts => new ClaudeCodeModelsClient()
             : isGoogleAI
                 ? opts => new GoogleAIModelsClient(googleAIHttpClient!.HttpClient, opts)
+                : isOpenRouter
+                    ? opts => new OpenRouterModelsClient(openRouterHttpClient!.HttpClient, opts)
                 : isLMStudio
                     ? opts => new LMStudioModelsClient(lmStudioHttpClient!.HttpClient, opts)
                     : opts => new ModelsClient(unslothHttpClient!.HttpClient, opts);

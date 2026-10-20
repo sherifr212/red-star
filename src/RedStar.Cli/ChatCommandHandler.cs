@@ -14,6 +14,7 @@ using RedStar.Base;
 using RedStar.Base.Agents.ClaudeCode;
 using RedStar.Base.Agents.GoogleAI;
 using RedStar.Base.Agents.LMStudio;
+using RedStar.Base.Agents.OpenRouter;
 using RedStar.Base.Agents.Unsloth;
 using RedStar.Base.ModelListing;
 using RedStar.Base.Telemetry;
@@ -65,6 +66,7 @@ internal static class ChatCommandHandler
         UnslothHttpClient? unslothHttpClient = null,
         LMStudioHttpClient? lmStudioHttpClient = null,
         GoogleAIHttpClient? googleAIHttpClient = null,
+        OpenRouterHttpClient? openRouterHttpClient = null,
         Func<RedStarOptions, string, string?, AIAgent>? agentFactory = null,
         Func<RedStarOptions, IModelsClient>? modelsClientFactory = null,
         IAgentResponseExtractor? responseExtractor = null,
@@ -82,6 +84,7 @@ internal static class ChatCommandHandler
         var isLMStudio = active.AgentName == AgentNames.LMStudio;
         var isClaudeCode = active.AgentName == AgentNames.ClaudeCode;
         var isGoogleAI = active.AgentName == AgentNames.GoogleAI;
+        var isOpenRouter = active.AgentName == AgentNames.OpenRouter;
 
         // unslothHttpClient/lmStudioHttpClient/googleAIHttpClient are only null in tests, which always
         // supply agentFactory/modelsClientFactory directly and so never evaluate these lambdas; production
@@ -93,6 +96,9 @@ internal static class ChatCommandHandler
             : isGoogleAI
                 ? (opts, modelId, instructions) => GoogleAIAgentFactory.Create(
                     () => googleAIHttpClient!.HttpClient, opts, modelId, instructions, null, documentStore)
+                : isOpenRouter
+                    ? (opts, modelId, instructions) => OpenRouterAgentFactory.Create(
+                        openRouterHttpClient!.HttpClient, opts, modelId, instructions)
                 : isLMStudio
                     ? (opts, modelId, instructions) => LMStudioAgentFactory.Create(
                         lmStudioHttpClient!.HttpClient, opts, modelId, instructions)
@@ -102,16 +108,19 @@ internal static class ChatCommandHandler
             ? new ClaudeCodeAgentResponseExtractor()
             : isGoogleAI
                 ? new GoogleAIAgentResponseExtractor()
+                : isOpenRouter ? new OpenRouterAgentResponseExtractor()
                 : isLMStudio ? new LMStudioAgentResponseExtractor() : new UnslothAgentResponseExtractor();
         modelsClientFactory ??= isClaudeCode
             ? static opts => new ClaudeCodeModelsClient()
             : isGoogleAI
                 ? opts => new GoogleAIModelsClient(googleAIHttpClient!.HttpClient, opts)
+                : isOpenRouter
+                    ? opts => new OpenRouterModelsClient(openRouterHttpClient!.HttpClient, opts)
                 : isLMStudio
                     ? opts => new LMStudioModelsClient(lmStudioHttpClient!.HttpClient, opts)
                     : opts => new ModelsClient(unslothHttpClient!.HttpClient, opts);
 
-        if (string.IsNullOrEmpty(active.ApiKey) && !isLMStudio && !isClaudeCode && !isGoogleAI)
+        if (string.IsNullOrEmpty(active.ApiKey) && !isLMStudio && !isClaudeCode && !isGoogleAI && !isOpenRouter)
         {
             ConsoleOutput.Error.MarkupLine(
                 "[yellow]Warning: no API key configured.[/] Unsloth Studio requires a bearer token for /v1 calls.\n" +
@@ -140,6 +149,7 @@ internal static class ChatCommandHandler
         {
             var configuredDefault = isGoogleAI
                 ? options.Agents.GoogleAI.DefaultModel
+                : isOpenRouter ? options.Agents.OpenRouter.DefaultModel
                 : isLMStudio ? options.Agents.LMStudio.DefaultModel : options.Agents.Unsloth.DefaultModel;
             var selection = await ResolveModelAsync(configuredDefault, isLMStudio, options, cancellationToken, modelsClientFactory);
             if (!selection.Succeeded)
