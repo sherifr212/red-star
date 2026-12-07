@@ -86,6 +86,8 @@ environment and must only assert override *precedence*, not absolute "no config 
 `src/`: `RedStar.Base` (client library) ← `RedStar.Cli` (Spectre.Console.Cli entry point),
 `RedStar.UnitTest`, and `RedStar.UnitTest.Cli` all depend on it; `RedStar.UnitTest.Cli` additionally
 depends on `RedStar.Cli`.
+`RedStar.Agent` (the `redstar-agent` tape agent, see [`RedStar.Agent`](#redstaragent-tape-agent)) also
+depends only on `RedStar.Base` -- never on `RedStar.Cli` -- and is tested by `RedStar.UnitTest.Agent`.
 
 `RedStar.Base` is meant to host multiple agents over time — agent-specific code lives under
 `RedStar.Base/Agents/<AgentName>/` (e.g. `RedStar.Base/Agents/Unsloth/UnslothAgentFactory.cs`,
@@ -525,3 +527,31 @@ History is only committed after a successful response (nothing is persisted, on 
 turn, if the call throws). Tests fake the underlying model with `FakeChatClient`
 (`RedStar.UnitTest/Fakes/`, still a plain `IChatClient`) wrapped in a real `ChatClientAgent`, and
 assert via `FakeChatClient.LastMessages`/`LastOptions` plus `ChatSession.Messages`.
+
+### `RedStar.Agent` (tape agent)
+
+A separate console app (`redstar-agent`, built to `build/agent/` so its `appsettings*.json` don't collide
+with `redstar`'s in `build/`) implementing [tape.systems](https://tape.systems/)' tape/anchor/handoff model
+on top of `RedStar.Base`'s GoogleAI/LMStudio factories. See `src/RedStar.Agent/README.md` for the concept
+mapping. Invariants a change must keep:
+
+- **The tape is append-only.** `ITapeStore` has no update/delete; `SeedAsync` only writes into an empty
+  tape (fork start). Corrections, merges and compactions are all *new* entries. `TapeEntry.Payload`/`Meta`
+  are `JsonElement`s precisely so a read entry can't be mutated.
+- **The runner owns the loop, not the framework.** `TapeAgentRunner` passes tape tools per call as
+  `AIFunctionFactory.CreateDeclaration` declarations (never `AIFunction`s, never through the factories'
+  `tools` parameter), so `ChatClientAgent`'s built-in `FunctionInvokingChatClient` hands every
+  `FunctionCallContent` back instead of invoking it. That is what lets each call/result be recorded and
+  the view be rebuilt from the tape before every step (a `tape_handoff` mid-run moves the origin for the
+  very next step). Every model call runs with `session: null`: the agent's own chat history provider is
+  deliberately unused -- the tape is the only history.
+- **Views are derived.** `ViewAssembler` reads strictly after the latest anchor, drops `meta.context=false`
+  entries, opens with the anchor's inherited state as a user-role note, keeps only tool calls whose result
+  is also in view (a handoff splits a call from its result across the anchor), defers correction/anchor
+  notes past open tool batches, and guarantees a leading user turn.
+- **Provider choice is CLI-only.** `AgentOptionsFactory` binds the same `RedStar:Agents:{GoogleAI,LMStudio}`
+  sections as `redstar` but ignores `RedStar:Agent` (so a `RedStar__Agent=Unsloth` set for the CLI can't
+  leak in); `--agent` defaults to GoogleAI. A new provider = an entry in `SupportedAgents` plus a branch
+  in `ProviderAgentBuilder`.
+- No `IDocumentStore` is passed to the factories (no Marten/Postgres dependency); the tape is the record.
+
