@@ -3,7 +3,7 @@ namespace RedStar.Agent.Configuration;
 /// <summary>
 /// Tape-agent runtime settings, bound from the top-level <c>TapeAgent</c> config section
 /// (<c>TapeAgent__*</c> env vars). Provider connection settings are <em>not</em> here: they reuse
-/// <c>RedStar:Agents:GoogleAI</c>/<c>RedStar:Agents:LMStudio</c> exactly as <c>redstar</c> (RedStar.Cli) reads them.
+/// the <c>RedStar:Agents:{GoogleAI,LMStudio,OpenRouter,Kilo}</c> sections exactly as <c>redstar</c> (RedStar.Cli) reads them.
 /// </summary>
 internal sealed class TapeAgentOptions
 {

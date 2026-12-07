@@ -152,7 +152,7 @@ Tests use xUnit, split across unit test projects (`RedStar.UnitTest`, `RedStar.U
 
 ## Further Reading
 
-- [`CLAUDE.md`](CLAUDE.md) — The architectural walkthrough for the projects (`RedStar.Base`, `RedStar.Cli`).
+- [`AGENTS.md`](AGENTS.md) — Contributor and AI-agent guide: architecture, invariants and conventions. It is split into a root file plus one scoped `AGENTS.md` per project (`src/<Project>/AGENTS.md`); each has a `CLAUDE.md` that imports it for Claude Code.
 
 ## Contributing
 

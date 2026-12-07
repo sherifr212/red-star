@@ -1,6 +1,6 @@
 namespace RedStar.Agent.Tapes;
 
-/// <summary>Process-local <see cref="ITapeStore"/>, used by tests and by <c>--ephemeral</c> runs.</summary>
+/// <summary>Process-local <see cref="ITapeStore"/>, used by tests and by runs with <c>TapeAgent:Ephemeral</c> set.</summary>
 internal sealed class InMemoryTapeStore : ITapeStore
 {
     private readonly Dictionary<string, List<TapeEntry>> _tapes = new(StringComparer.Ordinal);

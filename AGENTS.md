@@ -1,0 +1,147 @@
+# AGENTS.md -- RedStar
+
+Guidance for AI coding agents (Claude Code, Codex, Cursor, Copilot, Gemini CLI, Kilo Code, ...) and for humans
+working in this repository. This root file holds what applies everywhere; each project has its own scoped
+`AGENTS.md` with the details for that project (see [Where to read next](#where-to-read-next)).
+
+**Before changing code in a project, read that project's `AGENTS.md`.** Tools that load nested files
+automatically (Claude Code, Codex, ...) will do this for you when they open files there.
+
+User-facing documentation (features, flags, config keys) lives in [README.md](README.md) and
+[src/RedStar.Agent/README.md](src/RedStar.Agent/README.md). These files describe the non-obvious
+architecture, invariants and gotchas a change has to respect.
+
+## What RedStar is
+
+A .NET 10 toolkit for talking to LLM backends through one abstraction: the Microsoft Agent Framework's
+`AIAgent` (`Microsoft.Agents.AI`), which wraps a `Microsoft.Extensions.AI` `IChatClient`. Each backend
+("agent", also "provider") has a factory that builds that `IChatClient` and wraps it in an `AIAgent`.
+
+| Project | Output | What it is |
+| --- | --- | --- |
+| `src/RedStar.Base` | library | The provider factories, models clients, options, `ChatSession`, telemetry surface and inference logging. |
+| `src/RedStar.Cli` | `redstar` (`build/RedStar.Cli.exe`) | Spectre.Console chat CLI: one-shot or REPL, a streaming multi-box UI, and a `models` command. |
+| `src/RedStar.Agent` | `redstar-agent` (`build/agent/RedStar.Agent.exe`) | A [tape.systems](https://tape.systems/)-style agent: append-only tape, anchors, handoffs, views. |
+| `src/RedStar.UnitTest` | tests | Tests for `RedStar.Base`. |
+| `src/RedStar.UnitTest.Cli` | tests | Tests for `RedStar.Cli`. |
+| `src/RedStar.UnitTest.Agent` | tests | Tests for `RedStar.Agent`. |
+
+### Providers
+
+| `--agent` | Chat path | Auth | Model listing | In `redstar` | In `redstar-agent` |
+| --- | --- | --- | --- | --- | --- |
+| `Unsloth` (CLI default) | OpenAI SDK, extra fields via `Patch` | Bearer key (empty allowed) | `GET /v1/models` | yes | no |
+| `LMStudio` | OpenAI SDK, or native `/api/v1/chat` when MCP plugins are on | optional | native `GET /api/v0/models` (load state, JIT loading) | yes | yes |
+| `GoogleAI` (agent default) | `Google.GenAI` SDK (not OpenAI-compatible) | key required | `GET v1beta/models` | yes | yes |
+| `OpenRouter` | OpenAI SDK | key required | `GET /models` | yes | yes |
+| `Kilo` | OpenAI SDK | optional (free models are anonymous) | `GET /models` (public) | yes | yes |
+| `ClaudeCode` | `claude` CLI subprocess, stream-json | CLI login or API key | fixed alias catalog | yes | no |
+
+Provider names are the plain strings in `AgentNames` (matched case-insensitively), not an enum.
+
+## Dependency rules
+
+```
+RedStar.Base  <-- RedStar.Cli    <-- RedStar.UnitTest.Cli
+      ^       <-- RedStar.Agent  <-- RedStar.UnitTest.Agent
+      +---------- RedStar.UnitTest
+```
+
+- `RedStar.Base` depends on no other RedStar project.
+- `RedStar.Cli` and `RedStar.Agent` depend only on `RedStar.Base`, **never on each other**.
+- Each test project references only the project it tests (plus `RedStar.Base`). Test projects never reference
+  each other; shared fakes are duplicated on purpose (see the test projects' `AGENTS.md`).
+- The OpenTelemetry SDK/exporters, Marten registration and `IHttpClientFactory` wiring belong to the hosts
+  (`Program.cs`), not to `RedStar.Base`.
+
+## Build, test, run
+
+Solutions live in `src/`, not the repo root. Run `dotnet` commands from `src/`.
+
+| Solution | Contains |
+| --- | --- |
+| `src/RedStar.slnx` | every project |
+| `src/RedStar.Agent.slnx` | `RedStar.Agent` + its tests (folder `Agent`), `RedStar.Base` (folder `Base`) |
+
+```
+dotnet build RedStar.slnx
+dotnet test RedStar.slnx
+dotnet test RedStar.slnx --filter "FullyQualifiedName~ChatSessionTests"                          # one class
+dotnet test RedStar.slnx --filter "FullyQualifiedName~SendAsync_MergesInstructions_IntoChatOptions" # one test
+dotnet test RedStar.Agent.slnx                                                                    # agent only
+dotnet run --project RedStar.Cli -- chat -p "hello"
+dotnet run --project RedStar.Cli -- models
+dotnet run --project RedStar.Agent -- -p "hello"
+```
+
+Repo-root scripts: `build.cmd` (CLI only), `build-agent.cmd` (agent only), `test.cmd` (all tests).
+VS Code tasks and launch configurations are in `.vscode/`.
+
+Build output goes to `build/` (CLI) and `build/agent/` (agent), not `bin/`. The two apps use separate folders
+because each copies its own `appsettings*.json` next to its executable.
+
+A normal test run has 2 skipped tests: the live LM Studio MCP tests, which only run when
+`REDSTAR_LMSTUDIO_LIVE_KEY` and `REDSTAR_LMSTUDIO_LIVE_MODEL` are set.
+
+## Configuration and secrets
+
+Both apps layer `appsettings.json` -> `appsettings.local.json` -> environment variables, and the CLI adds its
+flags on top. Provider settings live under `RedStar:Agents:<Provider>:*` (env vars
+`RedStar__Agents__<Provider>__*`) and both apps read the same keys.
+
+- `appsettings.json` is the tracked template and lists every key with its default.
+- `appsettings.local.json` holds real keys. **Every `*.local.json` is git-ignored, in `src/` and `build/`
+  alike. Never force-add one.**
+- A tracked reference for a local file is named `appsettings.local.sample.json` and must never contain a real key.
+- When you add or rename a config key, update the template (`appsettings.json`), any sample file, and the README.
+- Nothing that talks to an external service may log, print or tag an API key. The CLI's startup box and
+  telemetry report only whether a key is configured.
+
+## Conventions
+
+- **Style** is enforced by `src/.editorconfig`: file-scoped namespaces, `using`s outside the namespace with
+  `System` first and groups separated, namespaces matching folders, and `_camelCase` private fields. Match the
+  surrounding code for anything the editorconfig leaves at `silent`. `src/format-code.ps1` runs CodeButler and `dotnet format`. Despite its extension it
+  is a bash script, so run it from Git Bash.
+- **Nullable is on everywhere.** The hosts' types are `internal` and exposed to their test projects via
+  `InternalsVisibleTo` in `AssemblyInfo.cs`.
+- **Rationale lives in XML doc remarks** next to the code it explains. When a change has a non-obvious reason,
+  write it there; these `AGENTS.md` files summarize and point to them.
+- **Explicit switches over registries.** Hosts pick a provider's factory, extractor and models client with an
+  explicit branch on `AgentNames`. That's deliberate; add a branch for a new provider rather than inventing a
+  plugin registry.
+- **Scoped warning suppression.** The OpenAI SDK's experimental `ChatCompletionOptions.Patch` raises `SCME0001`.
+  Suppress it with a `#pragma` around the call; never project-wide.
+- **Two HTTP paths.** Model listing uses hand-rolled `HttpClient` + `System.Text.Json` clients; chat goes
+  through the provider SDKs. Keep that split (see `src/RedStar.Base/AGENTS.md`).
+- **Typed HttpClients.** Each HTTP provider has a typed client wrapper (`<Provider>HttpClient`) registered with
+  `AddHttpClient<T>()` in each host's `Program.cs`, never a string-named client.
+
+## Working agreements
+
+- Work on a branch and deliver through a pull request. Never push to `master`, never force-push, never skip
+  hooks, and add new commits instead of amending pushed ones.
+- A change isn't done until `dotnet test RedStar.slnx` is green. New behavior gets tests in the matching test
+  project.
+- **Keep these files current.** A change that moves, renames or adds something these files describe updates the
+  relevant `AGENTS.md` in the same commit: the scoped file for project-local facts, this file for anything
+  cross-project (layout, providers table, commands, conventions).
+
+## Where to read next
+
+| Working on | Read |
+| --- | --- |
+| providers, options, models clients, `ChatSession`, telemetry, persistence | [src/RedStar.Base/AGENTS.md](src/RedStar.Base/AGENTS.md) |
+| the `redstar` CLI, its flags, rendering, DI | [src/RedStar.Cli/AGENTS.md](src/RedStar.Cli/AGENTS.md) |
+| the tape agent | [src/RedStar.Agent/AGENTS.md](src/RedStar.Agent/AGENTS.md) |
+| tests for Base / Cli / Agent | [src/RedStar.UnitTest/AGENTS.md](src/RedStar.UnitTest/AGENTS.md), [src/RedStar.UnitTest.Cli/AGENTS.md](src/RedStar.UnitTest.Cli/AGENTS.md), [src/RedStar.UnitTest.Agent/AGENTS.md](src/RedStar.UnitTest.Agent/AGENTS.md) |
+| adding a provider end to end | [Adding a provider](src/RedStar.Base/AGENTS.md#adding-a-provider) in the Base file |
+
+Background material, not instructions: `plans/` (design plans) and `docs/reviews/` (past self-review reports).
+
+## About these files
+
+`AGENTS.md` is the canonical file at every level. Each directory that has one also has a `CLAUDE.md` whose only
+content is `@AGENTS.md`, an import that makes Claude Code load the same text. Edit `AGENTS.md`, never the
+`CLAUDE.md` shims. To add a scope (for example a new project), create `<dir>/AGENTS.md` and a `<dir>/CLAUDE.md`
+containing `@AGENTS.md`, and add it to the table above.
