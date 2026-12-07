@@ -8,6 +8,7 @@ using Microsoft.Extensions.Http;
 
 using RedStar.Base;
 using RedStar.Base.Agents.GoogleAI;
+using RedStar.Base.Agents.Kilo;
 using RedStar.Base.Agents.LMStudio;
 using RedStar.Base.Agents.OpenRouter;
 using RedStar.Base.Agents.Unsloth;
@@ -47,6 +48,7 @@ services.AddHttpClient<UnslothHttpClient>().AddHttpMessageHandler(() => new Cond
 services.AddHttpClient<LMStudioHttpClient>().AddHttpMessageHandler(() => new ConditionalAuthHandler());
 services.AddHttpClient<GoogleAIHttpClient>();
 services.AddHttpClient<OpenRouterHttpClient>();
+services.AddHttpClient<KiloHttpClient>().AddHttpMessageHandler(() => new ConditionalAuthHandler());
 
 services.AddTransient<ChatCommand>();
 services.AddTransient<ModelsCommand>();

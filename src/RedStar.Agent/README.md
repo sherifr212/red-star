@@ -3,8 +3,8 @@
 A console agent built on [tape.systems](https://tape.systems/)' "tape + anchor + handoff" model of context.
 It uses `RedStar.Base`'s provider factories for the model and keeps its own state on a **tape**.
 
-- Runs on **Google AI (Gemini)** by default.
-- `--agent LMStudio` or `--agent OpenRouter` switches providers. Future providers will be chosen the same way.
+- Runs on **Google AI (Gemini)** by default, or on the provider set in `TapeAgent:DefaultProvider`.
+- `--agent LMStudio`, `--agent OpenRouter` or `--agent Kilo` switches providers for one run. Future providers will be chosen the same way.
 - The command line takes only the provider (`--agent`) and its model (`-m`/`--model`), plus `-p` for a one-shot prompt. Every other setting comes from configuration.
 
 ## The model, as implemented
@@ -41,7 +41,10 @@ dotnet run --project RedStar.Agent -- -p "hello"                              # 
 dotnet run --project RedStar.Agent --                                         # interactive session
 dotnet run --project RedStar.Agent -- --agent LMStudio -m qwen3-8b            # LM Studio
 dotnet run --project RedStar.Agent -- --agent OpenRouter -m openai/gpt-4o-mini # OpenRouter
+dotnet run --project RedStar.Agent -- --agent Kilo -p "hello"                 # Kilo gateway (kilo-auto/free, no key needed)
 ```
+
+Solution: `src/RedStar.Agent.slnx` holds only the agent, `RedStar.Base` and the agent tests (`dotnet build`/`dotnet test` it from `src/`); `src/RedStar.slnx` still holds everything.
 
 Interactive commands start with `,`: `,help`, `,info`, `,anchors`, `,view`, `,tail`, `,search`, `,handoff`, `,compact`, `,fork`, `,merge`, `,tapes`, `,quit`.
 Ctrl+C stops the running turn. Whatever was produced before the stop stays on the tape.
@@ -50,9 +53,9 @@ Ctrl+C stops the running turn. Whatever was produced before the stop stays on th
 
 Config is layered `appsettings.json` → `appsettings.local.json` → environment variables. The command line adds only `--agent` and `--model`.
 
-- **Providers.** `RedStar:Agents:GoogleAI:*`, `RedStar:Agents:LMStudio:*` and `RedStar:Agents:OpenRouter:*` are the same sections and keys `redstar` reads. Endpoints, API keys, thinking effort, sampling and hosted tools are all set there.
-- **Provider choice.** `RedStar:Agent` is ignored. Only `--agent` picks the provider, and `--model` overrides that provider's `DefaultModel`.
-- **Tape.** The `TapeAgent:*` section holds `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery`, `SystemPrompt`, `ShowReasoning` and `Ephemeral`.
+- **Providers.** `RedStar:Agents:GoogleAI:*`, `RedStar:Agents:LMStudio:*`, `RedStar:Agents:OpenRouter:*` and `RedStar:Agents:Kilo:*` are the same sections and keys `redstar` reads. Endpoints, API keys, thinking effort, sampling and hosted tools are all set there.
+- **Provider choice.** `--agent` wins; without it, `TapeAgent:DefaultProvider` (`GoogleAI`, `LMStudio`, `OpenRouter` or `Kilo`) picks the provider; when that is empty too, GoogleAI. An unsupported value in either place is an error, not a silent fallback. `RedStar:Agent` (the CLI's key) is ignored. `--model` overrides the chosen provider's `DefaultModel`.
+- **Tape.** The `TapeAgent:*` section holds `DefaultProvider`, `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery`, `SystemPrompt`, `ShowReasoning` and `Ephemeral`.
 
 [`appsettings.local.sample.json`](appsettings.local.sample.json) is a commented reference copy of every setting: copy it to `appsettings.local.json` and fill in your values. `appsettings.local.json` is git-ignored (every `*.local.json` is, in `src/` and `build/`), so your keys stay on your machine. API keys can also come from the `RedStar__Agents__<Provider>__ApiKey` environment variables.
 

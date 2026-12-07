@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using RedStar.Base;
 using RedStar.Base.Agents.ClaudeCode;
 using RedStar.Base.Agents.GoogleAI;
+using RedStar.Base.Agents.Kilo;
 using RedStar.Base.Agents.LMStudio;
 using RedStar.Base.Agents.OpenRouter;
 using RedStar.Base.Agents.Unsloth;
@@ -67,6 +68,7 @@ internal static class ChatCommandHandler
         LMStudioHttpClient? lmStudioHttpClient = null,
         GoogleAIHttpClient? googleAIHttpClient = null,
         OpenRouterHttpClient? openRouterHttpClient = null,
+        KiloHttpClient? kiloHttpClient = null,
         Func<RedStarOptions, string, string?, AIAgent>? agentFactory = null,
         Func<RedStarOptions, IModelsClient>? modelsClientFactory = null,
         IAgentResponseExtractor? responseExtractor = null,
@@ -86,6 +88,7 @@ internal static class ChatCommandHandler
         var isClaudeCode = active.AgentName == AgentNames.ClaudeCode;
         var isGoogleAI = active.AgentName == AgentNames.GoogleAI;
         var isOpenRouter = active.AgentName == AgentNames.OpenRouter;
+        var isKilo = active.AgentName == AgentNames.Kilo;
 
         // LM Studio's mcp.json servers are reachable only through its native /api/v1/chat (see
         // LMStudioNativeChatClient). Discovered only when the real LM Studio factory will be used -- tests that
@@ -122,6 +125,9 @@ internal static class ChatCommandHandler
                 : isOpenRouter
                     ? (opts, modelId, instructions) => OpenRouterAgentFactory.Create(
                         openRouterHttpClient!.HttpClient, opts, modelId, instructions, documentStore)
+                : isKilo
+                    ? (opts, modelId, instructions) => KiloAgentFactory.Create(
+                        kiloHttpClient!.HttpClient, opts, modelId, instructions, documentStore)
                 : isLMStudio
                     ? (opts, modelId, instructions) => LMStudioAgentFactory.Create(
                         lmStudioHttpClient!.HttpClient, opts, modelId, instructions, lmStudioMcpPlugins, documentStore)
@@ -132,6 +138,7 @@ internal static class ChatCommandHandler
             : isGoogleAI
                 ? new GoogleAIAgentResponseExtractor()
                 : isOpenRouter ? new OpenRouterAgentResponseExtractor()
+                : isKilo ? new KiloAgentResponseExtractor()
                 : isLMStudio ? new LMStudioAgentResponseExtractor() : new UnslothAgentResponseExtractor();
         modelsClientFactory ??= isClaudeCode
             ? static opts => new ClaudeCodeModelsClient()
@@ -139,11 +146,13 @@ internal static class ChatCommandHandler
                 ? opts => new GoogleAIModelsClient(googleAIHttpClient!.HttpClient, opts)
                 : isOpenRouter
                     ? opts => new OpenRouterModelsClient(openRouterHttpClient!.HttpClient, opts)
+                : isKilo
+                    ? opts => new KiloModelsClient(kiloHttpClient!.HttpClient, opts)
                 : isLMStudio
                     ? opts => new LMStudioModelsClient(lmStudioHttpClient!.HttpClient, opts)
                     : opts => new ModelsClient(unslothHttpClient!.HttpClient, opts);
 
-        if (string.IsNullOrEmpty(active.ApiKey) && !isLMStudio && !isClaudeCode && !isGoogleAI && !isOpenRouter)
+        if (string.IsNullOrEmpty(active.ApiKey) && !isLMStudio && !isClaudeCode && !isGoogleAI && !isOpenRouter && !isKilo)
         {
             ConsoleOutput.Error.MarkupLine(
                 "[yellow]Warning: no API key configured.[/] Unsloth Studio requires a bearer token for /v1 calls.\n" +
@@ -173,6 +182,7 @@ internal static class ChatCommandHandler
             var configuredDefault = isGoogleAI
                 ? options.Agents.GoogleAI.DefaultModel
                 : isOpenRouter ? options.Agents.OpenRouter.DefaultModel
+                : isKilo ? options.Agents.Kilo.DefaultModel
                 : isLMStudio ? options.Agents.LMStudio.DefaultModel : options.Agents.Unsloth.DefaultModel;
             var selection = await ResolveModelAsync(configuredDefault, isLMStudio, options, cancellationToken, modelsClientFactory);
             if (!selection.Succeeded)

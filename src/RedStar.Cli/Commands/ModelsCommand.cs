@@ -1,4 +1,5 @@
 using RedStar.Base.Agents.GoogleAI;
+using RedStar.Base.Agents.Kilo;
 using RedStar.Base.Agents.LMStudio;
 using RedStar.Base.Agents.OpenRouter;
 using RedStar.Base.Agents.Unsloth;
@@ -14,10 +15,13 @@ public sealed class ModelsCommand : AsyncCommand<CommonSettings>
     private readonly GoogleAIHttpClient _googleAIHttpClient;
 
     private readonly OpenRouterHttpClient _openRouterHttpClient;
+    private readonly KiloHttpClient _kiloHttpClient;
 
     public ModelsCommand(UnslothHttpClient unslothHttpClient, LMStudioHttpClient lmStudioHttpClient,
-                         GoogleAIHttpClient googleAIHttpClient, OpenRouterHttpClient openRouterHttpClient)
+                         GoogleAIHttpClient googleAIHttpClient, OpenRouterHttpClient openRouterHttpClient,
+                         KiloHttpClient kiloHttpClient)
     {
+        _kiloHttpClient = kiloHttpClient;
         _openRouterHttpClient = openRouterHttpClient;
         _unslothHttpClient = unslothHttpClient;
         _lmStudioHttpClient = lmStudioHttpClient;
@@ -33,6 +37,7 @@ public sealed class ModelsCommand : AsyncCommand<CommonSettings>
             lmStudioHttpClient: _lmStudioHttpClient,
             googleAIHttpClient: _googleAIHttpClient,
             openRouterHttpClient: _openRouterHttpClient,
+            kiloHttpClient: _kiloHttpClient,
             runId: settings.RunId);
     }
 }

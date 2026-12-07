@@ -17,17 +17,22 @@ internal sealed record AgentOverrides(string? Agent = null, string? Model = null
 /// sections as <c>redstar</c>. The command line contributes only the provider (<c>--agent</c>) and its model
 /// (<c>--model</c>); only the <see cref="SupportedAgents"/> provider sections are consumed.
 /// </summary>
+/// <remarks>
+/// Provider precedence: <c>--agent</c>, then <see cref="TapeAgentOptions.DefaultProvider"/>
+/// (<c>TapeAgent:DefaultProvider</c>, when set), then <see cref="DefaultAgent"/>. <c>RedStar:Agent</c> is never
+/// consulted, so a <c>RedStar__Agent</c> variable set for <c>redstar</c> can't silently switch this app.
+/// </remarks>
 internal static class AgentOptionsFactory
 {
-    /// <summary>The provider used when <c>--agent</c> isn't passed.</summary>
+    /// <summary>The provider used when neither <c>--agent</c> nor <c>TapeAgent:DefaultProvider</c> is set.</summary>
     public const string DefaultAgent = AgentNames.GoogleAI;
 
     /// <summary>
-    /// Providers this agent can run on. The provider is chosen on the command line only (<c>--agent</c>), never
-    /// from <c>RedStar:Agent</c>, so a <c>RedStar__Agent</c> variable set for <c>redstar</c> can't silently switch
-    /// it. A new provider is a new entry here plus a branch in <c>ProviderAgentBuilder</c>.
+    /// Providers this agent can run on. A new provider is a new entry here plus a branch in
+    /// <c>ProviderAgentBuilder</c>.
     /// </summary>
-    public static IReadOnlyList<string> SupportedAgents { get; } = [AgentNames.GoogleAI, AgentNames.LMStudio, AgentNames.OpenRouter];
+    public static IReadOnlyList<string> SupportedAgents { get; } =
+        [AgentNames.GoogleAI, AgentNames.LMStudio, AgentNames.OpenRouter, AgentNames.Kilo];
 
     public static (RedStarOptions Options, TapeAgentOptions Tape) Build(AgentOverrides overrides, string? basePath = null)
     {
@@ -48,7 +53,10 @@ internal static class AgentOptionsFactory
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(overrides);
 
-        var agent = ResolveAgent(overrides.Agent);
+        var tape = new TapeAgentOptions();
+        configuration.GetSection(TapeAgentOptions.SectionName).Bind(tape);
+
+        var agent = ResolveAgent(overrides.Agent, tape.DefaultProvider);
 
         var options = new RedStarOptions();
         configuration.GetSection(RedStarOptions.SectionName).Bind(options);
@@ -56,22 +64,32 @@ internal static class AgentOptionsFactory
 
         options = options.ApplyOverrides(agent: agent, defaultModel: overrides.Model);
 
-        var tape = new TapeAgentOptions();
-        configuration.GetSection(TapeAgentOptions.SectionName).Bind(tape);
-
         return (options, tape);
     }
 
-    /// <summary>Canonical provider name for <paramref name="agent"/> (case-insensitive); blank means the default.</summary>
-    public static string ResolveAgent(string? agent)
+    /// <summary>
+    /// Canonical provider name (matched case-insensitively): <paramref name="agent"/> (<c>--agent</c>) if set, else
+    /// <paramref name="configuredDefault"/> (<c>TapeAgent:DefaultProvider</c>) if set, else <see cref="DefaultAgent"/>.
+    /// An unsupported value from either source is an error naming that source, never a silent fallback.
+    /// </summary>
+    public static string ResolveAgent(string? agent, string? configuredDefault = null)
     {
-        if (string.IsNullOrWhiteSpace(agent))
+        if (!string.IsNullOrWhiteSpace(agent))
         {
-            return DefaultAgent;
+            return Match(agent) ?? throw new ArgumentException(
+                $"Unsupported --agent '{agent}'. redstar-agent supports: {string.Join(", ", SupportedAgents)}.");
         }
 
-        return SupportedAgents.FirstOrDefault(a => string.Equals(a, agent.Trim(), StringComparison.OrdinalIgnoreCase))
-            ?? throw new ArgumentException(
-                $"Unsupported --agent '{agent}'. redstar-agent supports: {string.Join(", ", SupportedAgents)}.");
+        if (!string.IsNullOrWhiteSpace(configuredDefault))
+        {
+            return Match(configuredDefault) ?? throw new ArgumentException(
+                $"Unsupported {TapeAgentOptions.SectionName}:{nameof(TapeAgentOptions.DefaultProvider)} '{configuredDefault}' in configuration. " +
+                $"redstar-agent supports: {string.Join(", ", SupportedAgents)}.");
+        }
+
+        return DefaultAgent;
+
+        static string? Match(string value) =>
+            SupportedAgents.FirstOrDefault(a => string.Equals(a, value.Trim(), StringComparison.OrdinalIgnoreCase));
     }
 }

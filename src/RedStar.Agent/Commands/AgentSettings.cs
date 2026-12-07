@@ -12,7 +12,7 @@ namespace RedStar.Agent.Commands;
 internal sealed class AgentSettings : CommandSettings
 {
     [CommandOption("--agent")]
-    [Description("Model provider: \"GoogleAI\" (default), \"LMStudio\" or \"OpenRouter\".")]
+    [Description("Model provider: \"GoogleAI\", \"LMStudio\", \"OpenRouter\" or \"Kilo\". Default: TapeAgent:DefaultProvider from configuration, else GoogleAI.")]
     public string? Agent { get; set; }
 
     [CommandOption("-m|--model")]

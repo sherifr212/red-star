@@ -24,6 +24,7 @@ public sealed class AgentOptionsFactoryTests
     [InlineData("lmstudio", AgentNames.LMStudio)]
     [InlineData("GoogleAI", AgentNames.GoogleAI)]
     [InlineData("openrouter", AgentNames.OpenRouter)]
+    [InlineData("KILO", AgentNames.Kilo)]
     public void AgentFlag_IsMatchedCaseInsensitively(string flag, string expected)
     {
         var (options, _) = AgentOptionsFactory.Build(Config(), new AgentOverrides(Agent: flag));
@@ -64,6 +65,7 @@ public sealed class AgentOptionsFactoryTests
     [Theory]
     [InlineData("LMStudio")]
     [InlineData("OpenRouter")]
+    [InlineData("Kilo")]
     public void ModelFlag_LandsOnTheSelectedProvider_AndConnectionSettingsStayFromConfig(string agent)
     {
         var (options, _) = AgentOptionsFactory.Build(
@@ -73,11 +75,89 @@ public sealed class AgentOptionsFactoryTests
                 ($"RedStar:Agents:{agent}:ApiKey", "key-from-config")),
             new AgentOverrides(Agent: agent, Model: "vendor/model"));
 
-        var (baseUrl, apiKey, model) = agent == "LMStudio"
-            ? (options.Agents.LMStudio.BaseUrl, options.Agents.LMStudio.ApiKey, options.Agents.LMStudio.DefaultModel)
-            : (options.Agents.OpenRouter.BaseUrl, options.Agents.OpenRouter.ApiKey, options.Agents.OpenRouter.DefaultModel);
+        var (baseUrl, apiKey, model) = agent switch
+        {
+            "LMStudio" => (options.Agents.LMStudio.BaseUrl, options.Agents.LMStudio.ApiKey, options.Agents.LMStudio.DefaultModel),
+            "Kilo" => (options.Agents.Kilo.BaseUrl, options.Agents.Kilo.ApiKey, options.Agents.Kilo.DefaultModel),
+            _ => (options.Agents.OpenRouter.BaseUrl, options.Agents.OpenRouter.ApiKey, options.Agents.OpenRouter.DefaultModel),
+        };
         Assert.Equal(("http://box/v1", "key-from-config", "vendor/model"), (baseUrl, apiKey, model));
         Assert.Equal("gemini-config", options.Agents.GoogleAI.DefaultModel);
+    }
+
+    [Fact]
+    public void KiloOrganizationId_ComesFromConfig()
+    {
+        var (options, _) = AgentOptionsFactory.Build(
+            Config(("RedStar:Agents:Kilo:OrganizationId", "org-1")), new AgentOverrides(Agent: "Kilo"));
+
+        Assert.Equal("org-1", options.Agents.Kilo.OrganizationId);
+        Assert.Equal("kilo-auto/free", options.Agents.Kilo.DefaultModel);
+    }
+
+    [Theory]
+    [InlineData("Kilo", AgentNames.Kilo)]
+    [InlineData("lmstudio", AgentNames.LMStudio)]
+    [InlineData(" OpenRouter ", AgentNames.OpenRouter)]
+    public void DefaultProviderKey_PicksTheProvider_WhenNoFlagIsPassed(string configured, string expected)
+    {
+        var (options, tape) = AgentOptionsFactory.Build(
+            Config(("TapeAgent:DefaultProvider", configured)), new AgentOverrides());
+
+        Assert.Equal(expected, options.Agent);
+        Assert.Equal(configured, tape.DefaultProvider);
+    }
+
+    [Fact]
+    public void AgentFlag_WinsOverTheDefaultProviderKey()
+    {
+        var (options, _) = AgentOptionsFactory.Build(
+            Config(("TapeAgent:DefaultProvider", "Kilo")), new AgentOverrides(Agent: "LMStudio"));
+
+        Assert.Equal(AgentNames.LMStudio, options.Agent);
+    }
+
+    [Fact]
+    public void ModelFlag_FollowsTheProviderChosenByTheDefaultProviderKey()
+    {
+        var (options, _) = AgentOptionsFactory.Build(
+            Config(("TapeAgent:DefaultProvider", "Kilo"), ("RedStar:Agents:GoogleAI:DefaultModel", "gemini-config")),
+            new AgentOverrides(Model: "kilo-auto/balanced"));
+
+        Assert.Equal("kilo-auto/balanced", options.Agents.Kilo.DefaultModel);
+        Assert.Equal("gemini-config", options.Agents.GoogleAI.DefaultModel);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void BlankDefaultProviderKey_FallsBackToGoogleAI(string configured)
+    {
+        var (options, _) = AgentOptionsFactory.Build(Config(("TapeAgent:DefaultProvider", configured)), new AgentOverrides());
+
+        Assert.Equal(AgentNames.GoogleAI, options.Agent);
+    }
+
+    [Theory]
+    [InlineData("Unsloth")]
+    [InlineData("Nope")]
+    public void UnsupportedDefaultProviderKey_IsAnError_NamingTheConfigKey(string configured)
+    {
+        var ex = Assert.Throws<ArgumentException>(() =>
+            AgentOptionsFactory.Build(Config(("TapeAgent:DefaultProvider", configured)), new AgentOverrides()));
+
+        Assert.Contains("TapeAgent:DefaultProvider", ex.Message);
+        Assert.Contains(configured, ex.Message);
+        Assert.Contains("Kilo", ex.Message);
+    }
+
+    [Fact]
+    public void ValidAgentFlag_IsUsed_EvenWhenTheDefaultProviderKeyIsInvalid()
+    {
+        var (options, _) = AgentOptionsFactory.Build(
+            Config(("TapeAgent:DefaultProvider", "Nope")), new AgentOverrides(Agent: "Kilo"));
+
+        Assert.Equal(AgentNames.Kilo, options.Agent);
     }
 
     [Fact]
@@ -96,15 +176,31 @@ public sealed class AgentOptionsFactoryTests
         Assert.True(tape.Ephemeral);
     }
 
-    [Fact]
-    public void CheckedInConfigFiles_Parse()
+    [Theory]
+    [InlineData("appsettings.json")]
+    [InlineData("appsettings.local.sample.json")]
+    public void CheckedInConfigFiles_Parse_AndListEveryProvider(string file)
     {
-        var dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "RedStar.Agent"));
-        var (options, tape) = AgentOptionsFactory.Build(new AgentOverrides(), dir);
+        // Tracked files only (the developer's own appsettings.local.json may set anything, e.g. DefaultProvider).
+        var path = Path.Combine(AgentProjectDirectory, file);
+        var configuration = new ConfigurationBuilder().AddJsonFile(path, optional: false).Build();
+
+        var (options, tape) = AgentOptionsFactory.Build(configuration, new AgentOverrides());
 
         Assert.Equal(AgentNames.GoogleAI, options.Agent);
+        Assert.Equal("", tape.DefaultProvider);
         Assert.False(string.IsNullOrEmpty(options.Agents.GoogleAI.DefaultModel));
         Assert.Equal("openrouter/auto", options.Agents.OpenRouter.DefaultModel);
+        Assert.Equal("kilo-auto/free", options.Agents.Kilo.DefaultModel);
         Assert.True(tape.MaxStepsPerRun > 0);
+        foreach (var provider in AgentOptionsFactory.SupportedAgents)
+        {
+            Assert.True(configuration.GetSection($"RedStar:Agents:{provider}").Exists(), $"{file} has no {provider} section");
+        }
+
+        Assert.True(configuration.GetSection("TapeAgent:DefaultProvider").Exists(), $"{file} has no TapeAgent:DefaultProvider key");
     }
+
+    private static string AgentProjectDirectory =>
+        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "RedStar.Agent"));
 }

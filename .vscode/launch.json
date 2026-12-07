@@ -87,7 +87,8 @@
             "options": [
                 "GoogleAI",
                 "LMStudio",
-                "OpenRouter"
+                "OpenRouter",
+                "Kilo"
             ],
             "default": "GoogleAI"
         },

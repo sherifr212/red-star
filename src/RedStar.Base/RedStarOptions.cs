@@ -39,7 +39,7 @@ public sealed class RedStarOptions
     /// first and determines which single nested agent section under <see cref="Agents"/> the remaining
     /// overrides land on -- <see cref="AgentNames.LMStudio"/> (case-insensitive) routes to
     /// <see cref="AgentsOptions.LMStudio"/>, <see cref="AgentNames.GoogleAI"/> routes to
-    /// <see cref="AgentsOptions.GoogleAI"/>, <see cref="AgentNames.ClaudeCode"/> routes to
+    /// <see cref="AgentsOptions.GoogleAI"/>, <see cref="AgentNames.Kilo"/> routes to <see cref="AgentsOptions.Kilo"/>, <see cref="AgentNames.ClaudeCode"/> routes to
     /// <see cref="AgentsOptions.ClaudeCode"/> (<paramref name="baseUrl"/> is meaningless there -- ClaudeCode is
     /// a subprocess agent, not an HTTP one -- and is silently ignored; <paramref name="claudeCode"/> carries
     /// its own extra overrides instead; <paramref name="googleAI"/> similarly carries
@@ -104,6 +104,19 @@ public sealed class RedStarOptions
             return clone;
         }
 
+        if (string.Equals(clone.Agent, AgentNames.Kilo, StringComparison.OrdinalIgnoreCase))
+        {
+            var kilo = clone.Agents.Kilo;
+            var overriddenKilo = kilo with
+            {
+                BaseUrl = string.IsNullOrWhiteSpace(baseUrl) ? kilo.BaseUrl : baseUrl,
+                ApiKey = string.IsNullOrWhiteSpace(apiKey) ? kilo.ApiKey : apiKey,
+                DefaultModel = string.IsNullOrWhiteSpace(defaultModel) ? kilo.DefaultModel : defaultModel,
+            };
+            clone.Agents = clone.Agents with { Kilo = overriddenKilo };
+            return clone;
+        }
+
         if (string.Equals(clone.Agent, AgentNames.LMStudio, StringComparison.OrdinalIgnoreCase))
         {
             var lmStudio = clone.Agents.LMStudio;
@@ -165,6 +178,7 @@ public sealed record AgentsOptions
     public ClaudeCodeAgentOptions ClaudeCode { get; set; } = new();
     public GoogleAIAgentOptions GoogleAI { get; set; } = new();
     public OpenRouterAgentOptions OpenRouter { get; set; } = new();
+    public KiloAgentOptions Kilo { get; set; } = new();
 }
 
 /// <summary>
@@ -200,6 +214,32 @@ public sealed record OpenRouterAgentOptions
     /// <summary>Sent as <c>X-OpenRouter-Categories</c> (comma-separated, lowercase-hyphenated, max 2 per
     /// request, e.g. <c>cli-agent</c>). Unrecognized values are dropped by OpenRouter.</summary>
     public string AppCategories { get; set; } = "cli-agent";
+}
+
+/// <summary>
+/// Kilo Gateway agent settings, nested at <c>RedStar:Agents:Kilo:*</c>. A hosted OpenAI-compatible gateway
+/// (see <see cref="RedStar.Base.Agents.Kilo.KiloAgentFactory"/>). Unlike OpenRouter the API key is optional:
+/// Kilo serves its free models (<c>:free</c> ids and <c>kilo-auto/free</c>) anonymously, rate-limited per IP;
+/// every other model needs a key. Get one at https://app.kilo.ai (Your Profile, bottom of the page).
+/// </summary>
+public sealed record KiloAgentOptions
+{
+    public string BaseUrl { get; set; } = "https://ai-gateway.kilo.ai/api/v1";
+
+    /// <summary>Optional -- empty works for free models only (no Authorization header is sent).</summary>
+    public string ApiKey { get; set; } = "";
+
+    /// <summary>
+    /// Kilo model id: a <c>vendor/model</c> slug (e.g. <c>anthropic/claude-sonnet-4.5</c>) or a Kilo routing id
+    /// (<c>kilo-auto/frontier</c>, <c>kilo-auto/balanced</c>, <c>kilo-auto/efficient</c>, <c>kilo-auto/small</c>,
+    /// <c>kilo-auto/free</c>). Defaults to <c>kilo-auto/free</c> so a fresh config works without a key; note
+    /// Kilo warns free routing may use providers that log prompts. Checked against Kilo's model list before
+    /// chatting.
+    /// </summary>
+    public string DefaultModel { get; set; } = "kilo-auto/free";
+
+    /// <summary>Sent as <c>X-KiloCode-OrganizationId</c> when set, scoping usage to a Kilo organization.</summary>
+    public string OrganizationId { get; set; } = "";
 }
 
 /// <summary>Unsloth agent connection/behavior settings, nested at <c>RedStar:Agents:Unsloth:*</c>.</summary>

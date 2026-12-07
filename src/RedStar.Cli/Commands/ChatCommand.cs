@@ -2,6 +2,7 @@ using Marten;
 
 using RedStar.Base;
 using RedStar.Base.Agents.GoogleAI;
+using RedStar.Base.Agents.Kilo;
 using RedStar.Base.Agents.LMStudio;
 using RedStar.Base.Agents.OpenRouter;
 using RedStar.Base.Agents.Unsloth;
@@ -20,12 +21,14 @@ public sealed class ChatCommand : AsyncCommand<ChatSettings>
     private readonly LMStudioHttpClient _lmStudioHttpClient;
     private readonly GoogleAIHttpClient _googleAIHttpClient;
     private readonly OpenRouterHttpClient _openRouterHttpClient;
+    private readonly KiloHttpClient _kiloHttpClient;
     private readonly IDocumentStore _documentStore;
 
     public ChatCommand(UnslothHttpClient unslothHttpClient, LMStudioHttpClient lmStudioHttpClient,
                        GoogleAIHttpClient googleAIHttpClient, OpenRouterHttpClient openRouterHttpClient,
-                       IDocumentStore documentStore)
+                       KiloHttpClient kiloHttpClient, IDocumentStore documentStore)
     {
+        _kiloHttpClient = kiloHttpClient;
         _openRouterHttpClient = openRouterHttpClient;
         _unslothHttpClient = unslothHttpClient;
         _lmStudioHttpClient = lmStudioHttpClient;
@@ -58,6 +61,7 @@ public sealed class ChatCommand : AsyncCommand<ChatSettings>
             lmStudioHttpClient: _lmStudioHttpClient,
             googleAIHttpClient: _googleAIHttpClient,
             openRouterHttpClient: _openRouterHttpClient,
+            kiloHttpClient: _kiloHttpClient,
             documentStore: _documentStore,
             runId: settings.RunId);
     }
