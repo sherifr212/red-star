@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="RedStar.Agent/RedStar.Agent.csproj" />
+    <Project Path="RedStar.Base/RedStar.Base.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="RedStar.UnitTest.Agent/RedStar.UnitTest.Agent.csproj" />
+  </Folder>
+</Solution>

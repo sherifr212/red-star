@@ -33,6 +33,11 @@ internal static class AgentConfigurationResolver
                 AgentNames.OpenRouter, options.Agents.OpenRouter.BaseUrl, options.Agents.OpenRouter.ApiKey, null, null);
         }
 
+        if (string.Equals(options.Agent, AgentNames.Kilo, StringComparison.OrdinalIgnoreCase))
+        {
+            return new ActiveAgentSettings(AgentNames.Kilo, options.Agents.Kilo.BaseUrl, options.Agents.Kilo.ApiKey, null, null);
+        }
+
         if (string.Equals(options.Agent, AgentNames.GoogleAI, StringComparison.OrdinalIgnoreCase))
         {
             var enabledHostedTools = options.Agents.GoogleAI.HostedTools

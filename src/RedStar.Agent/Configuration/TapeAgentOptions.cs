@@ -10,6 +10,12 @@ internal sealed class TapeAgentOptions
     public const string SectionName = "TapeAgent";
 
     /// <summary>
+    /// The provider to use when <c>--agent</c> isn't passed: one of <c>GoogleAI</c>, <c>LMStudio</c>,
+    /// <c>OpenRouter</c>, <c>Kilo</c> (case-insensitive). Empty means GoogleAI. <c>--agent</c> still wins over it.
+    /// </summary>
+    public string DefaultProvider { get; set; } = "";
+
+    /// <summary>
     /// Folder holding one <c>&lt;session&gt;.jsonl</c> tape per session. Empty means
     /// <c>%LOCALAPPDATA%/RedStar/tapes</c> (<c>~/.local/share/RedStar/tapes</c> elsewhere).
     /// </summary>

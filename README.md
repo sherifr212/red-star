@@ -9,16 +9,18 @@ At its core is `RedStar.Base`, a client library that wraps the official [`OpenAI
 The repository is structured into these projects:
 
 - **`RedStar.Cli`**: A rich command-line client (`redstar` executable) offering interactive REPL sessions or one-shot chats. It features a multi-box streaming console UI that renders reasoning, tool status, web search hits, and answers live as they stream in.
-- **`RedStar.Agent`**: A tape-based agent (`redstar-agent` executable) built on the [tape + anchor + handoff](https://tape.systems/) context model: an append-only tape of facts per session, phase anchors, handoffs, and context views assembled from the latest anchor. Runs on Google AI by default, or LM Studio / OpenRouter with `--agent`; the command line takes only the provider and model, everything else comes from configuration. See [`src/RedStar.Agent/README.md`](src/RedStar.Agent/README.md).
-- **`RedStar.Base`**: The core client library housing multiple agents (`Unsloth`, `LMStudio`, `ClaudeCode`, `GoogleAI`), chat sessions, model resolution, telemetry, and configuration.
+- **`RedStar.Agent`**: A tape-based agent (`redstar-agent` executable) built on the [tape + anchor + handoff](https://tape.systems/) context model: an append-only tape of facts per session, phase anchors, handoffs, and context views assembled from the latest anchor. Runs on Google AI by default (or the provider named by `TapeAgent:DefaultProvider`), or LM Studio / OpenRouter / Kilo with `--agent`; the command line takes only the provider and model, everything else comes from configuration. See [`src/RedStar.Agent/README.md`](src/RedStar.Agent/README.md).
+- **`RedStar.Base`**: The core client library housing multiple agents (`Unsloth`, `LMStudio`, `ClaudeCode`, `GoogleAI`, `OpenRouter`, `Kilo`), chat sessions, model resolution, telemetry, and configuration.
 
 ## Features
 
-- **Four agent backends**:
+- **Six agent backends**:
   - `Unsloth` (default): Talks to a local Unsloth Studio OpenAI-compatible API. Supports Unsloth's custom server-side tools (`python`, `bash`, `web_search`).
   - `LMStudio`: Talks to a local LM Studio OpenAI-compatible API. Supports just-in-time model loading (models don't need to be pre-loaded).
   - `GoogleAI`: Talks to Google's Gemini models via the native `Google.GenAI` .NET SDK (not an OpenAI-compatible shim), so Gemini-specific behavior like thinking-mode reasoning output round-trips correctly.
   - `ClaudeCode`: Drives the local `claude` subprocess agent via its JSON stream protocol instead of HTTP.
+  - `OpenRouter`: Talks to the hosted [OpenRouter](https://openrouter.ai/) gateway (API key required).
+  - `Kilo`: Talks to the hosted [Kilo AI Gateway](https://kilo.ai/) (`https://ai-gateway.kilo.ai/api/v1`). Free models (`:free` ids, `kilo-auto/free`) work without an API key; everything else needs one. `Agents.Kilo.OrganizationId` optionally sends `X-KiloCode-OrganizationId`.
 - **Interactive and one-shot chat** (CLI): Start a REPL session, or pass `--prompt` for a single exchange.
 - **Rich streaming console UI** (CLI): Reasoning, tool status, and the answer itself render as live-updating boxed panels.
 - **Automatic model resolution**: Before every run, RedStar checks which model(s) are actually available or loaded on the server and fails fast with a clear error if ambiguous.
@@ -120,11 +122,14 @@ dotnet run --project RedStar.Cli -- chat --agent ClaudeCode -p "hello"
 
 # Talk to Google AI
 dotnet run --project RedStar.Cli -- chat --agent GoogleAI -p "hello"
+
+# Talk to the Kilo AI Gateway (free model, no key needed)
+dotnet run --project RedStar.Cli -- chat --agent Kilo -m kilo-auto/free -p "hello"
 ```
 
 | Flag | Short | Applies to | Description |
 |---|---|---|---|
-| `--agent` | | `chat`, `models` | Which agent backend to talk to: `Unsloth` (default), `LMStudio`, `ClaudeCode`, or `GoogleAI`. |
+| `--agent` | | `chat`, `models` | Which agent backend to talk to: `Unsloth` (default), `LMStudio`, `ClaudeCode`, `GoogleAI`, `OpenRouter`, or `Kilo`. |
 | `--endpoint` | | `chat`, `models` | Base URL of the active agent's API. |
 | `--api-key` | | `chat`, `models` | Bearer API key for the active agent's API. |
 | `--model` | `-m` | `chat` | Model id to use for this call. |

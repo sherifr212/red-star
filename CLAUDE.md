@@ -87,7 +87,8 @@ environment and must only assert override *precedence*, not absolute "no config 
 `RedStar.UnitTest`, and `RedStar.UnitTest.Cli` all depend on it; `RedStar.UnitTest.Cli` additionally
 depends on `RedStar.Cli`.
 `RedStar.Agent` (the `redstar-agent` tape agent, see [`RedStar.Agent`](#redstaragent-tape-agent)) also
-depends only on `RedStar.Base` -- never on `RedStar.Cli` -- and is tested by `RedStar.UnitTest.Agent`.
+depends only on `RedStar.Base` -- never on `RedStar.Cli` -- and is tested by `RedStar.UnitTest.Agent`;
+`src/RedStar.Agent.slnx` holds just those three projects.
 
 `RedStar.Base` is meant to host multiple agents over time — agent-specific code lives under
 `RedStar.Base/Agents/<AgentName>/` (e.g. `RedStar.Base/Agents/Unsloth/UnslothAgentFactory.cs`,
@@ -486,6 +487,18 @@ Config: `RedStar:Agents:OpenRouter:{BaseUrl,ApiKey,DefaultModel}` (`DefaultModel
 default `openrouter/auto`). `OpenRouterModelsClient` lists `GET /models`, reporting every model as loaded.
 The response extractor is a no-op.
 
+### Kilo agent
+
+`RedStar.Base.Agents.Kilo` (`--agent Kilo`, `AgentNames.Kilo`) is the hosted Kilo AI Gateway, OpenAI-compatible
+(default `https://ai-gateway.kilo.ai/api/v1`). `KiloAgentFactory.Create` mirrors `OpenRouterAgentFactory`
+(OpenAI SDK, `include_usage` via `Patch`), but **unlike OpenRouter it has a no-auth mode**: the gateway serves
+free models (`:free` ids, `kilo-auto/free` -- the default `DefaultModel`) anonymously, rate-limited per IP, so
+an empty `Agents.Kilo.ApiKey` uses the same placeholder-credential + `ConditionalAuthHandler` pattern as LM Studio
+(see [No-auth mode](#no-auth-mode)); `KiloHttpClient` gets the handler in both `Program.cs`s. `KiloModelsClient`
+lists the public `GET /models` (Bearer only when a key is set), reporting every model as loaded.
+`Agents.Kilo.OrganizationId`, when set, is sent as `X-KiloCode-OrganizationId` on chat requests (`KiloHeaders`).
+Config: `RedStar:Agents:Kilo:{BaseUrl,ApiKey,DefaultModel,OrganizationId}`. The response extractor is a no-op.
+
 ### Inference logging (`RedStar.Base.Persistence`)
 
 `DbAIContextProvider` (an `AIContextProvider`) writes an `InferenceRequestPart` before and an
@@ -532,7 +545,7 @@ assert via `FakeChatClient.LastMessages`/`LastOptions` plus `ChatSession.Message
 
 A separate console app (`redstar-agent`, built to `build/agent/` so its `appsettings*.json` don't collide
 with `redstar`'s in `build/`) implementing [tape.systems](https://tape.systems/)' tape/anchor/handoff model
-on top of `RedStar.Base`'s GoogleAI/LMStudio/OpenRouter factories. See `src/RedStar.Agent/README.md` for the concept
+on top of `RedStar.Base`'s GoogleAI/LMStudio/OpenRouter/Kilo factories. See `src/RedStar.Agent/README.md` for the concept
 mapping. Invariants a change must keep:
 
 - **The tape is append-only.** `ITapeStore` has no update/delete; `SeedAsync` only writes into an empty
@@ -552,8 +565,12 @@ mapping. Invariants a change must keep:
 - **The command line sets only the provider and its model.** `AgentSettings` has `--agent`, `--model` and
   `-p` (the turn's input) and nothing else -- endpoints, keys, thinking/sampling and every `TapeAgent:*`
   setting are configuration-only by design; don't add flags for them. `AgentOptionsFactory` binds the same
-  `RedStar:Agents:{GoogleAI,LMStudio,OpenRouter}` sections as `redstar` but ignores `RedStar:Agent` (so a
-  `RedStar__Agent=Unsloth` set for the CLI can't leak in); `--agent` defaults to GoogleAI. A new provider =
-  an entry in `SupportedAgents` plus a branch in `ProviderAgentBuilder`.
+  `RedStar:Agents:{GoogleAI,LMStudio,OpenRouter,Kilo}` sections as `redstar` but ignores `RedStar:Agent` (so a
+  `RedStar__Agent=Unsloth` set for the CLI can't leak in). Provider precedence is `--agent` >
+  `TapeAgent:DefaultProvider` (the agent's own key) > GoogleAI; an unsupported value in either is an error
+  naming its source. A new provider = an entry in `SupportedAgents`, a branch in `ProviderAgentBuilder`, and a
+  typed `HttpClient` registration in the agent's `Program.cs`.
+- `src/RedStar.Agent.slnx` is the agent-only solution (Base, Agent, `RedStar.UnitTest.Agent`); keep it in step
+  with `RedStar.Agent`'s project references.
 - No `IDocumentStore` is passed to the factories (no Marten/Postgres dependency); the tape is the record.
 
