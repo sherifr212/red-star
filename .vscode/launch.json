@@ -35,6 +35,42 @@
             "cwd": "${workspaceFolder}\\build",
             "console": "integratedTerminal",
             "stopAtEntry": false
+        },
+        {
+            "name": "RedStar Agent (interactive)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "build: RedStar.Agent",
+            "program": "${workspaceFolder}\\build\\agent\\RedStar.Agent.dll",
+            "args": [],
+            "cwd": "${workspaceFolder}\\build\\agent",
+            "console": "integratedTerminal",
+            "stopAtEntry": false
+        },
+        {
+            "name": "RedStar Agent (choose provider)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "build: RedStar.Agent",
+            "program": "${workspaceFolder}\\build\\agent\\RedStar.Agent.dll",
+            "args": [
+                "--agent",
+                "${input:redstarAgentProvider}"
+            ],
+            "cwd": "${workspaceFolder}\\build\\agent",
+            "console": "integratedTerminal",
+            "stopAtEntry": false
+        },
+        {
+            "name": "RedStar Agent (custom args)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "build: RedStar.Agent",
+            "program": "${workspaceFolder}\\build\\agent\\RedStar.Agent.dll",
+            "args": "${input:redstarAgentArgs}",
+            "cwd": "${workspaceFolder}\\build\\agent",
+            "console": "integratedTerminal",
+            "stopAtEntry": false
         }
     ],
     "inputs": [
@@ -42,6 +78,23 @@
             "id": "redstarCliArgs",
             "type": "promptString",
             "description": "Command-line arguments for RedStar.Cli (e.g. -p \"hello\" or chat --agent LMStudio)",
+            "default": "-p \"hello\""
+        },
+        {
+            "id": "redstarAgentProvider",
+            "type": "pickString",
+            "description": "Model provider for RedStar.Agent (everything else comes from build\\agent\\appsettings*.json)",
+            "options": [
+                "GoogleAI",
+                "LMStudio",
+                "OpenRouter"
+            ],
+            "default": "GoogleAI"
+        },
+        {
+            "id": "redstarAgentArgs",
+            "type": "promptString",
+            "description": "Command-line arguments for RedStar.Agent: only --agent, -m/--model and -p/--prompt (e.g. --agent OpenRouter -m openai/gpt-4o-mini -p \"hello\")",
             "default": "-p \"hello\""
         }
     ]

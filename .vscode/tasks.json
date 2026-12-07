@@ -18,6 +18,19 @@
             }
         },
         {
+            "label": "build: RedStar.Agent",
+            "type": "process",
+            "command": "dotnet",
+            "args": [
+                "build",
+                "${workspaceFolder}\\src\\RedStar.Agent\\RedStar.Agent.csproj",
+                "/property:GenerateFullPaths=true",
+                "/consoleloggerparameters:NoSummary"
+            ],
+            "problemMatcher": "$msCompile",
+            "group": "build"
+        },
+        {
             "label": "Format Codebase (Butler + dotnet format)",
             "type": "shell",
             "command": "./format-code.sh",
