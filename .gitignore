@@ -57,6 +57,9 @@ TestResult.xml
 nunit-*.xml
 
 # Project-specific
+# Local config overrides hold real API keys: never commit them (anywhere, including build output).
+# Start from a tracked *.local.sample.json reference instead.
+*.local.json
 appsettings.Production.json
 build
 node_modules

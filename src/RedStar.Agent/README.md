@@ -54,6 +54,6 @@ Config is layered `appsettings.json` → `appsettings.local.json` → environmen
 - **Provider choice.** `RedStar:Agent` is ignored. Only `--agent` picks the provider, and `--model` overrides that provider's `DefaultModel`.
 - **Tape.** The `TapeAgent:*` section holds `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery`, `SystemPrompt`, `ShowReasoning` and `Ephemeral`.
 
-[`appsettings.local.json`](appsettings.local.json) is a commented reference copy of every setting. It is tracked by git, so keep real keys out of it: use the `RedStar__Agents__<Provider>__ApiKey` environment variables instead.
+[`appsettings.local.sample.json`](appsettings.local.sample.json) is a commented reference copy of every setting: copy it to `appsettings.local.json` and fill in your values. `appsettings.local.json` is git-ignored (every `*.local.json` is, in `src/` and `build/`), so your keys stay on your machine. API keys can also come from the `RedStar__Agents__<Provider>__ApiKey` environment variables.
 
 Builds go to `build/agent/` (`RedStar.Agent.exe`/`.dll` plus its `appsettings*.json`), mirroring how `redstar` builds to `build/` (`RedStar.Cli.exe`) and kept separate so the two apps' config files don't overwrite each other. `build-agent.cmd` at the repo root builds it (`build.cmd` builds the CLI). In VS Code, the `build: RedStar.Agent` task and the `RedStar Agent (...)` launch configurations run it from `build/agent`.
