@@ -9,7 +9,7 @@ At its core is `RedStar.Base`, a client library that wraps the official [`OpenAI
 The repository is structured into these projects:
 
 - **`RedStar.Cli`**: A rich command-line client (`redstar` executable) offering interactive REPL sessions or one-shot chats. It features a multi-box streaming console UI that renders reasoning, tool status, web search hits, and answers live as they stream in.
-- **`RedStar.Agent`**: A tape-based agent (`redstar-agent` executable) built on the [tape + anchor + handoff](https://tape.systems/) context model: an append-only tape of facts per session, phase anchors, handoffs, and context views assembled from the latest anchor. Runs on Google AI by default, or LM Studio with `--agent LMStudio`. See [`src/RedStar.Agent/README.md`](src/RedStar.Agent/README.md).
+- **`RedStar.Agent`**: A tape-based agent (`redstar-agent` executable) built on the [tape + anchor + handoff](https://tape.systems/) context model: an append-only tape of facts per session, phase anchors, handoffs, and context views assembled from the latest anchor. Runs on Google AI by default, or LM Studio / OpenRouter with `--agent`; the command line takes only the provider and model, everything else comes from configuration. See [`src/RedStar.Agent/README.md`](src/RedStar.Agent/README.md).
 - **`RedStar.Base`**: The core client library housing multiple agents (`Unsloth`, `LMStudio`, `ClaudeCode`, `GoogleAI`), chat sessions, model resolution, telemetry, and configuration.
 
 ## Features

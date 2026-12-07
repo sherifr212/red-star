@@ -26,7 +26,7 @@ internal static class AgentInstructions
         Answer the user directly when no tool is needed.
         """;
 
-    public static string Build(string? userSystemPrompt, string? configuredSystemPrompt, bool allowCrossSession)
+    public static string Build(string? configuredSystemPrompt, bool allowCrossSession)
     {
         var builder = new StringBuilder(Base);
         if (allowCrossSession)
@@ -35,12 +35,9 @@ internal static class AgentInstructions
                 $"Other sessions' tapes are isolated; {TapeTools.SessionQuery} may search one when the user's request requires it.");
         }
 
-        foreach (var extra in new[] { configuredSystemPrompt, userSystemPrompt })
+        if (!string.IsNullOrWhiteSpace(configuredSystemPrompt))
         {
-            if (!string.IsNullOrWhiteSpace(extra))
-            {
-                builder.AppendLine().AppendLine(extra.Trim());
-            }
+            builder.AppendLine().AppendLine(configuredSystemPrompt.Trim());
         }
 
         return builder.ToString();

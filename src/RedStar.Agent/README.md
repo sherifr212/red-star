@@ -4,7 +4,8 @@ A console agent built on [tape.systems](https://tape.systems/)' "tape + anchor +
 It uses `RedStar.Base`'s provider factories for the model and keeps its own state on a **tape**.
 
 - Runs on **Google AI (Gemini)** by default.
-- `--agent LMStudio` switches to LM Studio. Future providers will be chosen the same way, with `--agent`.
+- `--agent LMStudio` or `--agent OpenRouter` switches providers. Future providers will be chosen the same way.
+- The command line takes only the provider (`--agent`) and its model (`-m`/`--model`), plus `-p` for a one-shot prompt. Every other setting comes from configuration.
 
 ## The model, as implemented
 
@@ -19,7 +20,7 @@ It uses `RedStar.Base`'s provider factories for the model and keeps its own stat
 | **Compact**: shrink the default read set, never delete | When a view exceeds `ContextBudgetTokens`, the runtime summarizes it into an `auto_handoff/context_budget` anchor |
 | **Summary**: a hint that cites its sources | Inherited state is shown to the model as a hint with `source_ids`. The model reads raw entries back with `tape_read` |
 | **Fork / Merge**: merge appends deltas only | `,fork [id]` / `,merge`. A merge appends the fork's new entries to the parent with `meta.merged_from` |
-| **Sessions**: isolated by default, cross-query is opt-in | One tape per `--session`. `AllowCrossSessionQuery` adds the read-only `session_query` tool |
+| **Sessions**: isolated by default, cross-query is opt-in | One tape per session (`TapeAgent:Session`). `AllowCrossSessionQuery` adds the read-only `session_query` tool |
 
 ### The loop
 
@@ -36,11 +37,10 @@ Model tools: `tape_handoff`, `tape_search`, `tape_read`, `tape_anchors`, `tape_r
 ## Usage
 
 ```
-dotnet run --project RedStar.Agent -- -p "hello"                          # one turn on Gemini
-dotnet run --project RedStar.Agent --                                     # interactive, session "default"
-dotnet run --project RedStar.Agent -- --session refactor                  # another isolated tape
-dotnet run --project RedStar.Agent -- --agent LMStudio -m qwen3-8b        # LM Studio
-dotnet run --project RedStar.Agent -- --ephemeral --thinking-effort High  # in-memory tape
+dotnet run --project RedStar.Agent -- -p "hello"                              # one turn on Gemini
+dotnet run --project RedStar.Agent --                                         # interactive session
+dotnet run --project RedStar.Agent -- --agent LMStudio -m qwen3-8b            # LM Studio
+dotnet run --project RedStar.Agent -- --agent OpenRouter -m openai/gpt-4o-mini # OpenRouter
 ```
 
 Interactive commands start with `,`: `,help`, `,info`, `,anchors`, `,view`, `,tail`, `,search`, `,handoff`, `,compact`, `,fork`, `,merge`, `,tapes`, `,quit`.
@@ -48,12 +48,12 @@ Ctrl+C stops the running turn. Whatever was produced before the stop stays on th
 
 ## Configuration
 
-Config is layered the same way as `redstar`: `appsettings.json` → `appsettings.local.json` → environment variables → flags.
+Config is layered `appsettings.json` → `appsettings.local.json` → environment variables. The command line adds only `--agent` and `--model`.
 
-- **Providers.** `RedStar:Agents:GoogleAI:*` and `RedStar:Agents:LMStudio:*` are the same sections and keys `redstar` reads. Flags: `--endpoint`, `--api-key`, `-m`, `--thinking-effort`, `--include-thoughts`.
-- **Provider choice.** `RedStar:Agent` is ignored. Only `--agent` picks the provider.
-- **Tape.** The `TapeAgent:*` section holds `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery` and `SystemPrompt`.
+- **Providers.** `RedStar:Agents:GoogleAI:*`, `RedStar:Agents:LMStudio:*` and `RedStar:Agents:OpenRouter:*` are the same sections and keys `redstar` reads. Endpoints, API keys, thinking effort, sampling and hosted tools are all set there.
+- **Provider choice.** `RedStar:Agent` is ignored. Only `--agent` picks the provider, and `--model` overrides that provider's `DefaultModel`.
+- **Tape.** The `TapeAgent:*` section holds `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery`, `SystemPrompt`, `ShowReasoning` and `Ephemeral`.
 
-[`appsettings.local.json`](appsettings.local.json) is a commented reference copy of every setting. It is tracked by git, so keep real keys out of it: use `RedStar__Agents__GoogleAI__ApiKey` or `--api-key` instead.
+[`appsettings.local.json`](appsettings.local.json) is a commented reference copy of every setting. It is tracked by git, so keep real keys out of it: use the `RedStar__Agents__<Provider>__ApiKey` environment variables instead.
 
 Builds go to `build/agent/`, separate from `redstar`'s `build/`, so the two apps' `appsettings*.json` files don't overwrite each other.

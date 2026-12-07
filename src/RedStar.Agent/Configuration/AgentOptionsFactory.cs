@@ -4,22 +4,18 @@ using RedStar.Base;
 
 namespace RedStar.Agent.Configuration;
 
-/// <summary>The command-line values that feed configuration (each null/blank means "not passed").</summary>
-internal sealed record AgentOverrides(
-    string? Agent = null,
-    string? Endpoint = null,
-    string? ApiKey = null,
-    string? Model = null,
-    string? ThinkingEffort = null,
-    bool? IncludeThoughts = null,
-    string? Session = null,
-    string? TapeDirectory = null,
-    int? MaxSteps = null);
+/// <summary>
+/// The only configuration the command line may set: which provider, and which of its models (each null/blank
+/// means "not passed"). Everything else -- endpoints, keys, thinking/sampling settings, tape settings -- comes
+/// from configuration only.
+/// </summary>
+internal sealed record AgentOverrides(string? Agent = null, string? Model = null);
 
 /// <summary>
-/// Builds the run's <see cref="RedStarOptions"/> and <see cref="TapeAgentOptions"/> with the same layering as
-/// <c>redstar</c>: <c>appsettings.json</c> → <c>appsettings.local.json</c> → environment variables → command line.
-/// Only the GoogleAI and LMStudio provider sections are consumed.
+/// Builds the run's <see cref="RedStarOptions"/> and <see cref="TapeAgentOptions"/>: <c>appsettings.json</c> →
+/// <c>appsettings.local.json</c> → environment variables, using the same <c>RedStar:Agents:*</c> provider
+/// sections as <c>redstar</c>. The command line contributes only the provider (<c>--agent</c>) and its model
+/// (<c>--model</c>); only the <see cref="SupportedAgents"/> provider sections are consumed.
 /// </summary>
 internal static class AgentOptionsFactory
 {
@@ -31,7 +27,7 @@ internal static class AgentOptionsFactory
     /// from <c>RedStar:Agent</c>, so a <c>RedStar__Agent</c> variable set for <c>redstar</c> can't silently switch
     /// it. A new provider is a new entry here plus a branch in <c>ProviderAgentBuilder</c>.
     /// </summary>
-    public static IReadOnlyList<string> SupportedAgents { get; } = [AgentNames.GoogleAI, AgentNames.LMStudio];
+    public static IReadOnlyList<string> SupportedAgents { get; } = [AgentNames.GoogleAI, AgentNames.LMStudio, AgentNames.OpenRouter];
 
     public static (RedStarOptions Options, TapeAgentOptions Tape) Build(AgentOverrides overrides, string? basePath = null)
     {
@@ -58,27 +54,10 @@ internal static class AgentOptionsFactory
         configuration.GetSection(RedStarOptions.SectionName).Bind(options);
         options.Agent = agent;
 
-        var googleAI = new GoogleAIOverrides(overrides.ThinkingEffort, overrides.IncludeThoughts);
-        options = options.ApplyOverrides(
-            agent: agent, baseUrl: overrides.Endpoint, apiKey: overrides.ApiKey, defaultModel: overrides.Model,
-            googleAI: googleAI.HasAny ? googleAI : null);
+        options = options.ApplyOverrides(agent: agent, defaultModel: overrides.Model);
 
         var tape = new TapeAgentOptions();
         configuration.GetSection(TapeAgentOptions.SectionName).Bind(tape);
-        if (!string.IsNullOrWhiteSpace(overrides.Session))
-        {
-            tape.Session = overrides.Session;
-        }
-
-        if (!string.IsNullOrWhiteSpace(overrides.TapeDirectory))
-        {
-            tape.TapeDirectory = overrides.TapeDirectory;
-        }
-
-        if (overrides.MaxSteps is > 0)
-        {
-            tape.MaxStepsPerRun = overrides.MaxSteps.Value;
-        }
 
         return (options, tape);
     }

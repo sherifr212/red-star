@@ -20,9 +20,7 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
         TapeAgentOptions tapeOptions;
         try
         {
-            (options, tapeOptions) = AgentOptionsFactory.Build(new AgentOverrides(
-                settings.Agent, settings.Endpoint, settings.ApiKey, settings.Model, settings.ThinkingEffort,
-                settings.IncludeThoughts, settings.Session, settings.TapeDirectory, settings.MaxSteps));
+            (options, tapeOptions) = AgentOptionsFactory.Build(new AgentOverrides(settings.Agent, settings.Model));
         }
         catch (ArgumentException ex)
         {
@@ -30,7 +28,7 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
             return 1;
         }
 
-        ITapeStore store = settings.Ephemeral ? new InMemoryTapeStore() : new JsonlTapeStore(tapeOptions.ResolveTapeDirectory());
+        ITapeStore store = tapeOptions.Ephemeral ? new InMemoryTapeStore() : new JsonlTapeStore(tapeOptions.ResolveTapeDirectory());
         TapeSession session;
         try
         {
@@ -43,7 +41,7 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
         }
 
         var tools = new TapeTools(session, tapeOptions.AllowCrossSessionQuery);
-        var instructions = AgentInstructions.Build(settings.System, tapeOptions.SystemPrompt, tapeOptions.AllowCrossSessionQuery);
+        var instructions = AgentInstructions.Build(tapeOptions.SystemPrompt, tapeOptions.AllowCrossSessionQuery);
 
         ProviderAgent provider;
         try
@@ -53,13 +51,16 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or ArgumentException)
         {
             err.MarkupLine($"[red]Could not start the {Markup.Escape(options.Agent)} provider:[/] {Markup.Escape(ex.Message)}");
+            err.MarkupLine(
+                $"[grey]redstar-agent reads provider settings from configuration only: RedStar:Agents:{Markup.Escape(options.Agent)}:* " +
+                $"in appsettings.local.json, or RedStar__Agents__{Markup.Escape(options.Agent)}__* environment variables.[/]");
             return 1;
         }
 
         var runner = new TapeAgentRunner(provider.Agent, session, tools, tapeOptions);
-        var observer = new ConsoleRunObserver(showReasoning: !settings.HideReasoning);
+        var observer = new ConsoleRunObserver(showReasoning: tapeOptions.ShowReasoning);
 
-        PrintBanner(err, provider, session, store, tapeOptions, settings.Ephemeral);
+        PrintBanner(err, provider, session, store, tapeOptions, tapeOptions.Ephemeral);
 
         if (!string.IsNullOrWhiteSpace(settings.Prompt))
         {

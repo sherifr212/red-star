@@ -15,7 +15,7 @@ internal sealed class TapeAgentOptions
     /// </summary>
     public string TapeDirectory { get; set; } = "";
 
-    /// <summary>Session (= tape) name used when <c>--session</c> isn't passed. Sessions are isolated tapes.</summary>
+    /// <summary>Session (= tape) name. Each session is its own isolated tape.</summary>
     public string Session { get; set; } = "default";
 
     /// <summary>Most model calls (steps) one user turn may take before the run is stopped.</summary>
@@ -40,8 +40,14 @@ internal sealed class TapeAgentOptions
     /// </summary>
     public bool AllowCrossSessionQuery { get; set; }
 
-    /// <summary>Extra instructions appended to the built-in tape-agent system prompt (and <c>--system</c>).</summary>
+    /// <summary>Extra instructions appended to the built-in tape-agent system prompt.</summary>
     public string SystemPrompt { get; set; } = "";
+
+    /// <summary>Print the model's reasoning trace while it streams (it is recorded on the tape either way).</summary>
+    public bool ShowReasoning { get; set; } = true;
+
+    /// <summary>Keep the tape in memory only: nothing is written to <see cref="TapeDirectory"/>.</summary>
+    public bool Ephemeral { get; set; }
 
     public string ResolveTapeDirectory() =>
         !string.IsNullOrWhiteSpace(TapeDirectory)
