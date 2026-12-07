@@ -8,7 +8,7 @@ namespace RedStar.Cli.Commands;
 public class CommonSettings : CommandSettings
 {
     [CommandOption("--agent")]
-    [Description("Which agent backend to talk to: \"Unsloth\" (default) or \"LMStudio\". Falls back to RedStar__Agent env var or appsettings.")]
+    [Description("Which agent backend to talk to: \"Unsloth\" (default), \"LMStudio\", \"GoogleAI\", \"OpenRouter\" or \"ClaudeCode\". Falls back to RedStar__Agent env var or appsettings.")]
     public string? Agent { get; set; }
 
     [CommandOption("--endpoint")]

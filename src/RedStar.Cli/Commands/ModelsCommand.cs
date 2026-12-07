@@ -1,5 +1,6 @@
 using RedStar.Base.Agents.GoogleAI;
 using RedStar.Base.Agents.LMStudio;
+using RedStar.Base.Agents.OpenRouter;
 using RedStar.Base.Agents.Unsloth;
 
 using Spectre.Console.Cli;
@@ -12,8 +13,12 @@ public sealed class ModelsCommand : AsyncCommand<CommonSettings>
     private readonly LMStudioHttpClient _lmStudioHttpClient;
     private readonly GoogleAIHttpClient _googleAIHttpClient;
 
-    public ModelsCommand(UnslothHttpClient unslothHttpClient, LMStudioHttpClient lmStudioHttpClient, GoogleAIHttpClient googleAIHttpClient)
+    private readonly OpenRouterHttpClient _openRouterHttpClient;
+
+    public ModelsCommand(UnslothHttpClient unslothHttpClient, LMStudioHttpClient lmStudioHttpClient,
+                         GoogleAIHttpClient googleAIHttpClient, OpenRouterHttpClient openRouterHttpClient)
     {
+        _openRouterHttpClient = openRouterHttpClient;
         _unslothHttpClient = unslothHttpClient;
         _lmStudioHttpClient = lmStudioHttpClient;
         _googleAIHttpClient = googleAIHttpClient;
@@ -27,6 +32,7 @@ public sealed class ModelsCommand : AsyncCommand<CommonSettings>
             unslothHttpClient: _unslothHttpClient,
             lmStudioHttpClient: _lmStudioHttpClient,
             googleAIHttpClient: _googleAIHttpClient,
+            openRouterHttpClient: _openRouterHttpClient,
             runId: settings.RunId);
     }
 }

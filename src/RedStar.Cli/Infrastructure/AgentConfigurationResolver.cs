@@ -27,6 +27,12 @@ internal static class AgentConfigurationResolver
             return new ActiveAgentSettings(AgentNames.LMStudio, options.Agents.LMStudio.BaseUrl, options.Agents.LMStudio.ApiKey, null, null);
         }
 
+        if (string.Equals(options.Agent, AgentNames.OpenRouter, StringComparison.OrdinalIgnoreCase))
+        {
+            return new ActiveAgentSettings(
+                AgentNames.OpenRouter, options.Agents.OpenRouter.BaseUrl, options.Agents.OpenRouter.ApiKey, null, null);
+        }
+
         if (string.Equals(options.Agent, AgentNames.GoogleAI, StringComparison.OrdinalIgnoreCase))
         {
             var enabledHostedTools = options.Agents.GoogleAI.HostedTools

@@ -1,6 +1,8 @@
 using System.ClientModel;
 using System.ClientModel.Primitives;
 
+using Marten;
+
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
@@ -9,6 +11,7 @@ using OpenAI;
 using OpenAI.Chat;
 
 using RedStar.Base.ModelListing;
+using RedStar.Base.Persistence;
 using RedStar.Base.Telemetry;
 
 namespace RedStar.Base.Agents.LMStudio;
@@ -26,7 +29,9 @@ public static class LMStudioAgentFactory
     /// needs no fields outside the standard OpenAI schema that the OpenAI SDK/<c>Microsoft.Extensions.AI</c>
     /// don't already model directly. See <see cref="CreateChatOptions"/> for the one request field it does add.
     /// </summary>
-    public static AIAgent Create(HttpClient httpClient, RedStarOptions options, string modelId, string? instructions = null)
+    public static AIAgent Create(
+        HttpClient httpClient, RedStarOptions options, string modelId, string? instructions = null,
+        IReadOnlyList<string>? mcpPluginIds = null, IDocumentStore? documentStore = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentNullException.ThrowIfNull(options);
@@ -36,6 +41,23 @@ public static class LMStudioAgentFactory
             .LogBuildingAgent(modelId);
 
         var lmStudio = options.Agents.LMStudio;
+
+        if (mcpPluginIds is { Count: > 0 })
+        {
+            // mcp.json plugins are only usable through the native /api/v1/chat endpoint, and LM Studio
+            // rejects them without an API token -- see ResolveMcpPluginIds, which callers use to decide.
+            if (string.IsNullOrEmpty(lmStudio.ApiKey))
+            {
+                throw new InvalidOperationException(
+                    "LM Studio mcp.json plugins require an API token (Agents:LMStudio:ApiKey); none is configured.");
+            }
+
+            var nativeClient = new LMStudioNativeChatClient(
+                httpClient, LMStudioEndpoints.NativeChat(lmStudio.BaseUrl), lmStudio.ApiKey, modelId, mcpPluginIds);
+            return nativeClient.AsAIAgent(new ChatClientAgentOptions { ChatOptions = new ChatOptions { Instructions = instructions } }
+                .WithInferenceLogging(documentStore));
+        }
+
         var clientOptions = new OpenAIClientOptions
         {
             Endpoint = new Uri(lmStudio.BaseUrl),
@@ -49,7 +71,25 @@ public static class LMStudioAgentFactory
         var chatOptions = CreateChatOptions();
         chatOptions.Instructions = instructions;
 
-        return openAiClient.GetChatClient(modelId).AsAIAgent(new ChatClientAgentOptions { ChatOptions = chatOptions });
+        return openAiClient.GetChatClient(modelId).AsAIAgent(new ChatClientAgentOptions { ChatOptions = chatOptions }
+            .WithInferenceLogging(documentStore));
+    }
+
+    /// <summary>
+    /// The plugin ids to pass to <see cref="Create"/>: everything <paramref name="source"/> finds, or empty
+    /// when no API key is configured (LM Studio refuses plugin use without a token, so there's no point
+    /// switching to the native endpoint -- <paramref name="skippedForMissingApiKey"/> reports that case so the
+    /// caller can tell the user why MCP isn't active).
+    /// </summary>
+    public static IReadOnlyList<string> ResolveMcpPluginIds(
+        RedStarOptions options, ILMStudioMcpPluginSource source, out bool skippedForMissingApiKey)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(source);
+
+        var ids = source.GetPluginIds();
+        skippedForMissingApiKey = ids.Count > 0 && string.IsNullOrEmpty(options.Agents.LMStudio.ApiKey);
+        return skippedForMissingApiKey ? [] : ids;
     }
 
     /// <summary>

@@ -14,6 +14,7 @@ using RedStar.Base;
 using RedStar.Base.Agents.ClaudeCode;
 using RedStar.Base.Agents.GoogleAI;
 using RedStar.Base.Agents.LMStudio;
+using RedStar.Base.Agents.OpenRouter;
 using RedStar.Base.Agents.Unsloth;
 using RedStar.Base.ModelListing;
 using RedStar.Base.Telemetry;
@@ -65,11 +66,13 @@ internal static class ChatCommandHandler
         UnslothHttpClient? unslothHttpClient = null,
         LMStudioHttpClient? lmStudioHttpClient = null,
         GoogleAIHttpClient? googleAIHttpClient = null,
+        OpenRouterHttpClient? openRouterHttpClient = null,
         Func<RedStarOptions, string, string?, AIAgent>? agentFactory = null,
         Func<RedStarOptions, IModelsClient>? modelsClientFactory = null,
         IAgentResponseExtractor? responseExtractor = null,
         IDocumentStore? documentStore = null,
-        string? runId = null)
+        string? runId = null,
+        ILMStudioMcpPluginSource? lmStudioMcpPluginSource = null)
     {
         using var activity = RedStarTelemetry.ActivitySource.StartActivity("redstar.chat");
         runId ??= Environment.GetEnvironmentVariable("REDSTAR_RUN_ID") ?? Guid.NewGuid().ToString("N");
@@ -82,6 +85,29 @@ internal static class ChatCommandHandler
         var isLMStudio = active.AgentName == AgentNames.LMStudio;
         var isClaudeCode = active.AgentName == AgentNames.ClaudeCode;
         var isGoogleAI = active.AgentName == AgentNames.GoogleAI;
+        var isOpenRouter = active.AgentName == AgentNames.OpenRouter;
+
+        // LM Studio's mcp.json servers are reachable only through its native /api/v1/chat (see
+        // LMStudioNativeChatClient). Discovered only when the real LM Studio factory will be used -- tests that
+        // inject agentFactory never touch the developer's actual mcp.json.
+        IReadOnlyList<string> lmStudioMcpPlugins = [];
+        if (isLMStudio && agentFactory is null)
+        {
+            lmStudioMcpPlugins = LMStudioAgentFactory.ResolveMcpPluginIds(
+                options, lmStudioMcpPluginSource ?? new LMStudioMcpJsonPluginSource(), out var skippedForMissingApiKey);
+            if (skippedForMissingApiKey)
+            {
+                ConsoleOutput.Error.MarkupLine(
+                    "[yellow]LM Studio mcp.json servers found, but MCP is off:[/] LM Studio only allows plugin use with an API token. " +
+                    "Set one via --api-key, RedStar__Agents__LMStudio__ApiKey, or appsettings.local.json.\n");
+            }
+            else if (lmStudioMcpPlugins.Count > 0)
+            {
+                ConsoleOutput.Error.MarkupLine(
+                    $"[grey]LM Studio MCP enabled: {Markup.Escape(string.Join(", ", lmStudioMcpPlugins))}[/]\n");
+                activity?.SetTag("redstar.config.lmstudio.mcp_plugins", string.Join(",", lmStudioMcpPlugins));
+            }
+        }
 
         // unslothHttpClient/lmStudioHttpClient/googleAIHttpClient are only null in tests, which always
         // supply agentFactory/modelsClientFactory directly and so never evaluate these lambdas; production
@@ -89,29 +115,35 @@ internal static class ChatCommandHandler
         // these bodies actually run. ClaudeCode is a subprocess agent, not an HTTP one (see
         // ActiveAgentSettings' remarks), so it never touches any of them.
         agentFactory ??= isClaudeCode
-            ? static (opts, modelId, instructions) => ClaudeCodeAgentFactory.Create(opts, modelId, instructions)
+            ? (opts, modelId, instructions) => ClaudeCodeAgentFactory.Create(opts, modelId, instructions, documentStore)
             : isGoogleAI
                 ? (opts, modelId, instructions) => GoogleAIAgentFactory.Create(
                     () => googleAIHttpClient!.HttpClient, opts, modelId, instructions, null, documentStore)
+                : isOpenRouter
+                    ? (opts, modelId, instructions) => OpenRouterAgentFactory.Create(
+                        openRouterHttpClient!.HttpClient, opts, modelId, instructions, documentStore)
                 : isLMStudio
                     ? (opts, modelId, instructions) => LMStudioAgentFactory.Create(
-                        lmStudioHttpClient!.HttpClient, opts, modelId, instructions)
+                        lmStudioHttpClient!.HttpClient, opts, modelId, instructions, lmStudioMcpPlugins, documentStore)
                     : (opts, modelId, instructions) => UnslothAgentFactory.Create(
-                        unslothHttpClient!.HttpClient, opts, modelId, instructions);
+                        unslothHttpClient!.HttpClient, opts, modelId, instructions, documentStore);
         responseExtractor ??= isClaudeCode
             ? new ClaudeCodeAgentResponseExtractor()
             : isGoogleAI
                 ? new GoogleAIAgentResponseExtractor()
+                : isOpenRouter ? new OpenRouterAgentResponseExtractor()
                 : isLMStudio ? new LMStudioAgentResponseExtractor() : new UnslothAgentResponseExtractor();
         modelsClientFactory ??= isClaudeCode
             ? static opts => new ClaudeCodeModelsClient()
             : isGoogleAI
                 ? opts => new GoogleAIModelsClient(googleAIHttpClient!.HttpClient, opts)
+                : isOpenRouter
+                    ? opts => new OpenRouterModelsClient(openRouterHttpClient!.HttpClient, opts)
                 : isLMStudio
                     ? opts => new LMStudioModelsClient(lmStudioHttpClient!.HttpClient, opts)
                     : opts => new ModelsClient(unslothHttpClient!.HttpClient, opts);
 
-        if (string.IsNullOrEmpty(active.ApiKey) && !isLMStudio && !isClaudeCode && !isGoogleAI)
+        if (string.IsNullOrEmpty(active.ApiKey) && !isLMStudio && !isClaudeCode && !isGoogleAI && !isOpenRouter)
         {
             ConsoleOutput.Error.MarkupLine(
                 "[yellow]Warning: no API key configured.[/] Unsloth Studio requires a bearer token for /v1 calls.\n" +
@@ -140,6 +172,7 @@ internal static class ChatCommandHandler
         {
             var configuredDefault = isGoogleAI
                 ? options.Agents.GoogleAI.DefaultModel
+                : isOpenRouter ? options.Agents.OpenRouter.DefaultModel
                 : isLMStudio ? options.Agents.LMStudio.DefaultModel : options.Agents.Unsloth.DefaultModel;
             var selection = await ResolveModelAsync(configuredDefault, isLMStudio, options, cancellationToken, modelsClientFactory);
             if (!selection.Succeeded)

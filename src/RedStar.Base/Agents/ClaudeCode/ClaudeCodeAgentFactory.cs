@@ -1,8 +1,11 @@
+using Marten;
+
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
 using RedStar.Base.ModelListing;
+using RedStar.Base.Persistence;
 using RedStar.Base.Telemetry;
 
 namespace RedStar.Base.Agents.ClaudeCode;
@@ -26,7 +29,8 @@ public static class ClaudeCodeAgentFactory
     /// <see cref="ClaudeCodeAgentOptions.DefaultModel"/> verbatim, including empty (meaning "let the CLI use
     /// its own configured default").
     /// </param>
-    public static AIAgent Create(RedStarOptions options, string modelId, string? instructions = null)
+    public static AIAgent Create(RedStarOptions options, string modelId, string? instructions = null,
+        IDocumentStore? documentStore = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(modelId);
@@ -43,6 +47,7 @@ public static class ClaudeCodeAgentFactory
         var chatClient = new ClaudeCodeChatClient(runner);
         var chatOptions = new ChatOptions { Instructions = instructions };
 
-        return chatClient.AsAIAgent(new ChatClientAgentOptions { ChatOptions = chatOptions });
+        return chatClient.AsAIAgent(new ChatClientAgentOptions { ChatOptions = chatOptions }
+            .WithInferenceLogging(documentStore));
     }
 }

@@ -3,6 +3,7 @@ using Marten;
 using RedStar.Base;
 using RedStar.Base.Agents.GoogleAI;
 using RedStar.Base.Agents.LMStudio;
+using RedStar.Base.Agents.OpenRouter;
 using RedStar.Base.Agents.Unsloth;
 
 using Spectre.Console.Cli;
@@ -18,11 +19,14 @@ public sealed class ChatCommand : AsyncCommand<ChatSettings>
     private readonly UnslothHttpClient _unslothHttpClient;
     private readonly LMStudioHttpClient _lmStudioHttpClient;
     private readonly GoogleAIHttpClient _googleAIHttpClient;
+    private readonly OpenRouterHttpClient _openRouterHttpClient;
     private readonly IDocumentStore _documentStore;
 
     public ChatCommand(UnslothHttpClient unslothHttpClient, LMStudioHttpClient lmStudioHttpClient,
-                       GoogleAIHttpClient googleAIHttpClient, IDocumentStore documentStore)
+                       GoogleAIHttpClient googleAIHttpClient, OpenRouterHttpClient openRouterHttpClient,
+                       IDocumentStore documentStore)
     {
+        _openRouterHttpClient = openRouterHttpClient;
         _unslothHttpClient = unslothHttpClient;
         _lmStudioHttpClient = lmStudioHttpClient;
         _googleAIHttpClient = googleAIHttpClient;
@@ -53,6 +57,7 @@ public sealed class ChatCommand : AsyncCommand<ChatSettings>
             unslothHttpClient: _unslothHttpClient,
             lmStudioHttpClient: _lmStudioHttpClient,
             googleAIHttpClient: _googleAIHttpClient,
+            openRouterHttpClient: _openRouterHttpClient,
             documentStore: _documentStore,
             runId: settings.RunId);
     }

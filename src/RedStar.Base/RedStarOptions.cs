@@ -91,6 +91,19 @@ public sealed class RedStarOptions
             return clone;
         }
 
+        if (string.Equals(clone.Agent, AgentNames.OpenRouter, StringComparison.OrdinalIgnoreCase))
+        {
+            var openRouter = clone.Agents.OpenRouter;
+            var overriddenOpenRouter = openRouter with
+            {
+                BaseUrl = string.IsNullOrWhiteSpace(baseUrl) ? openRouter.BaseUrl : baseUrl,
+                ApiKey = string.IsNullOrWhiteSpace(apiKey) ? openRouter.ApiKey : apiKey,
+                DefaultModel = string.IsNullOrWhiteSpace(defaultModel) ? openRouter.DefaultModel : defaultModel,
+            };
+            clone.Agents = clone.Agents with { OpenRouter = overriddenOpenRouter };
+            return clone;
+        }
+
         if (string.Equals(clone.Agent, AgentNames.LMStudio, StringComparison.OrdinalIgnoreCase))
         {
             var lmStudio = clone.Agents.LMStudio;
@@ -151,6 +164,42 @@ public sealed record AgentsOptions
     public LMStudioAgentOptions LMStudio { get; set; } = new();
     public ClaudeCodeAgentOptions ClaudeCode { get; set; } = new();
     public GoogleAIAgentOptions GoogleAI { get; set; } = new();
+    public OpenRouterAgentOptions OpenRouter { get; set; } = new();
+}
+
+/// <summary>
+/// OpenRouter agent connection settings, nested at <c>RedStar:Agents:OpenRouter:*</c>. A hosted
+/// OpenAI-compatible gateway (see <see cref="RedStar.Base.Agents.OpenRouter.OpenRouterAgentFactory"/>), so
+/// unlike LM Studio an API key is mandatory. Generate one at https://openrouter.ai/keys.
+/// </summary>
+public sealed record OpenRouterAgentOptions
+{
+    public string BaseUrl { get; set; } = "https://openrouter.ai/api/v1";
+
+    /// <summary>Required -- OpenRouter has no no-auth mode.</summary>
+    public string ApiKey { get; set; } = "";
+
+    /// <summary>
+    /// OpenRouter model slug (<c>vendor/model</c>, e.g. <c>openai/gpt-4o-mini</c>), checked against
+    /// OpenRouter's model list before chatting. Defaults to <c>openrouter/auto</c>, OpenRouter's own
+    /// router, so a fresh config works without choosing a model (leaving it empty would fail as
+    /// "multiple models available").
+    /// </summary>
+    public string DefaultModel { get; set; } = "openrouter/auto";
+
+    /// <summary>
+    /// Sent as <c>HTTP-Referer</c> -- OpenRouter's app-attribution identifier (the app's URL becomes its id).
+    /// Empty omits the header (and the two below are then meaningless, since OpenRouter requires the referer
+    /// to attribute at all). See https://openrouter.ai/docs/app-attribution.
+    /// </summary>
+    public string AppUrl { get; set; } = "https://github.com/sherifr212/red-star";
+
+    /// <summary>Sent as <c>X-OpenRouter-Title</c>, the app's display name in OpenRouter analytics.</summary>
+    public string AppTitle { get; set; } = "RedStar";
+
+    /// <summary>Sent as <c>X-OpenRouter-Categories</c> (comma-separated, lowercase-hyphenated, max 2 per
+    /// request, e.g. <c>cli-agent</c>). Unrecognized values are dropped by OpenRouter.</summary>
+    public string AppCategories { get; set; } = "cli-agent";
 }
 
 /// <summary>Unsloth agent connection/behavior settings, nested at <c>RedStar:Agents:Unsloth:*</c>.</summary>
