@@ -74,7 +74,7 @@ and `RedStar.UnitTest.Cli/Fakes/`, since `ChatSessionTests` (Base) and `ChatComm
 both need it and neither test project should depend on the other.
 
 One consequence worth knowing: referencing `RedStar.Cli` from a test project transitively copies its
-`appsettings.local.json` (real, holds a live API key) into that project's build output too — harmless
+`appsettings.local.json` (git-ignored, but on a dev machine it holds a live API key) into that project's build output too — harmless
 since `bin/`/`obj/` are git-ignored, but it means `RedStar.UnitTest.Cli` can't assume a blank-slate
 environment and must only assert override *precedence*, not absolute "no config present" defaults.
 `RedStar.UnitTest` no longer references `RedStar.Cli`, so it doesn't have this constraint.
@@ -172,12 +172,12 @@ gate.
 `appsettings.local.json` → environment variables (`RedStar__*`) → CLI flags (`--agent`, `--endpoint`,
 `--api-key`, `--model`), each layer overriding the last. `appsettings.json` is the checked-in template
 listing every key with its default; `appsettings.local.json` holds the real API key/model for local
-dev. Only `appsettings.Production.json` is git-ignored — `appsettings.json` and
-`appsettings.local.json` are both tracked, so double-check `appsettings.local.json`'s contents before
-any commit/push that touches it; it currently holds a live Unsloth API key. `appsettings.local.json`
-has no `LMStudio` section checked in (LM Studio's server has no auth by default, so there's no secret
-to hold) — add one there, following `appsettings.json`'s template, to persist a local LM Studio
-endpoint/default model instead of passing them as flags every run.
+dev. Every `*.local.json` is git-ignored (`.gitignore`), in `src/` and in `build/` alike, because these
+files hold real API keys -- never force-add one. `appsettings.json` is the tracked template; a tracked
+reference for a local file, when there is one, is named `appsettings.local.sample.json` (copy it to
+`appsettings.local.json`) and must never contain a real key. Add an `LMStudio`/`OpenRouter`/... section to
+your local file, following `appsettings.json`'s template, to persist provider settings instead of passing
+them as flags every run.
 
 `RedStarOptions.Agent` (config key `RedStar:Agent`, env var `RedStar__Agent`, CLI flag `--agent`,
 default `AgentNames.Unsloth`) selects which agent backend a run talks to — see

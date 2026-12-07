@@ -39,7 +39,7 @@ cd src
 dotnet build RedStar.slnx
 ```
 
-Configure how RedStar reaches your agents. The quickest way is to configure `appsettings.local.json` in the respective project (e.g., `src/RedStar.Cli/appsettings.local.json`, which is git-tracked as a template).
+Configure how RedStar reaches your agents. The quickest way is to configure `appsettings.local.json` in the respective project (e.g., `src/RedStar.Cli/appsettings.local.json`). Every `*.local.json` is git-ignored so your keys never get committed; `appsettings.json` in each project lists every key as a template, and `src/RedStar.Agent/appsettings.local.sample.json` is a commented reference for the agent.
 
 ```json
 {
