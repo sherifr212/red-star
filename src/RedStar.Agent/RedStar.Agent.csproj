@@ -5,7 +5,6 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AssemblyName>redstar-agent</AssemblyName>
     <RootNamespace>RedStar.Agent</RootNamespace>
     <!-- Own subfolder: RedStar.Cli already writes its appsettings*.json to ..\..\build\, and both projects
          copying files with the same names into one folder would make them overwrite each other. -->

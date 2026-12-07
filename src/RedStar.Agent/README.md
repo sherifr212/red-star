@@ -56,4 +56,4 @@ Config is layered `appsettings.json` → `appsettings.local.json` → environmen
 
 [`appsettings.local.json`](appsettings.local.json) is a commented reference copy of every setting. It is tracked by git, so keep real keys out of it: use the `RedStar__Agents__<Provider>__ApiKey` environment variables instead.
 
-Builds go to `build/agent/`, separate from `redstar`'s `build/`, so the two apps' `appsettings*.json` files don't overwrite each other.
+Builds go to `build/agent/` (`RedStar.Agent.exe`/`.dll` plus its `appsettings*.json`), mirroring how `redstar` builds to `build/` (`RedStar.Cli.exe`) and kept separate so the two apps' config files don't overwrite each other. `build.cmd` at the repo root builds both. In VS Code, the `build: RedStar.Agent` task and the `RedStar Agent (...)` launch configurations run it from `build/agent`.
