@@ -9,6 +9,7 @@ At its core is `RedStar.Base`, a client library that wraps the official [`OpenAI
 The repository is structured into these projects:
 
 - **`RedStar.Cli`**: A rich command-line client (`redstar` executable) offering interactive REPL sessions or one-shot chats. It features a multi-box streaming console UI that renders reasoning, tool status, web search hits, and answers live as they stream in.
+- **`RedStar.Agent`**: A tape-based agent (`redstar-agent` executable) built on the [tape + anchor + handoff](https://tape.systems/) context model: an append-only tape of facts per session, phase anchors, handoffs, and context views assembled from the latest anchor. Runs on Google AI by default, or LM Studio with `--agent LMStudio`. See [`src/RedStar.Agent/README.md`](src/RedStar.Agent/README.md).
 - **`RedStar.Base`**: The core client library housing multiple agents (`Unsloth`, `LMStudio`, `ClaudeCode`, `GoogleAI`), chat sessions, model resolution, telemetry, and configuration.
 
 ## Features
@@ -142,7 +143,7 @@ cd src
 dotnet test RedStar.slnx
 ```
 
-Tests use xUnit, split across unit test projects (`RedStar.UnitTest`, `RedStar.UnitTest.Cli`). They fake the underlying model/HTTP/subprocess clients rather than hitting real servers.
+Tests use xUnit, split across unit test projects (`RedStar.UnitTest`, `RedStar.UnitTest.Cli`, `RedStar.UnitTest.Agent`). They fake the underlying model/HTTP/subprocess clients rather than hitting real servers.
 
 ## Further Reading
 
