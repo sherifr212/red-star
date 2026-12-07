@@ -5,7 +5,7 @@ using Marten;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 
-namespace RedStar.Base.Agents.GoogleAI;
+namespace RedStar.Base.Persistence;
 
 public sealed class DbAIContextProvider : AIContextProvider
 {

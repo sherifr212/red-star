@@ -100,11 +100,7 @@ public sealed class LMStudioModelsClient : IModelsClient
     /// trailing <c>/v1</c> (with or without a trailing slash) so the result can be combined with
     /// <c>api/v1/models</c> above.
     /// </summary>
-    private static string ServerRoot(string baseUrl)
-    {
-        var trimmed = baseUrl.TrimEnd('/');
-        return trimmed.EndsWith("/v1", StringComparison.OrdinalIgnoreCase) ? trimmed[..^3] : trimmed;
-    }
+    private static string ServerRoot(string baseUrl) => LMStudioEndpoints.ServerRoot(baseUrl);
 
     private static string EnsureTrailingSlash(string url) => url.EndsWith('/') ? url : url + "/";
 }

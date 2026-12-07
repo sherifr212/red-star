@@ -73,6 +73,41 @@ public class LMStudioAgentFactoryTests
         Assert.DoesNotContain("enable_tools", handler.CapturedRequestBody);
     }
 
+    [Fact]
+    public void Create_WithPluginsButNoApiKey_Throws()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            LMStudioAgentFactory.Create(new HttpClient(), new RedStarOptions(), "m", null, ["mcp/firecrawl"]));
+
+        Assert.Contains("API token", ex.Message);
+    }
+
+    [Fact]
+    public async Task Create_WithPluginsAndApiKey_UsesNativeEndpoint_NotChatCompletions()
+    {
+        var handler = new RedStar.UnitTest.Fakes.ScriptedSseHandler().EnqueueSse(
+            RedStar.UnitTest.Fakes.ScriptedSseHandler.Sse(
+                ("message.delta", """{"type":"message.delta","content":"hi"}""")));
+        var options = new RedStarOptions
+        {
+            Agents = new AgentsOptions { LMStudio = new LMStudioAgentOptions { BaseUrl = "http://127.0.0.1:1234/v1/", ApiKey = "sk-lm-x" } },
+        };
+
+        var agent = LMStudioAgentFactory.Create(new HttpClient(handler), options, "my-model", null, ["mcp/firecrawl"]);
+        await agent.RunAsync("hi");
+
+        Assert.Equal("http://127.0.0.1:1234/api/v1/chat", handler.Requests[0].Uri!.ToString());
+        Assert.Contains("\"integrations\":[\"mcp/firecrawl\"]", handler.Requests[0].Body);
+    }
+
+    [Fact]
+    public void Create_WithEmptyPluginList_KeepsOpenAiCompatiblePath()
+    {
+        var agent = LMStudioAgentFactory.Create(new HttpClient(), new RedStarOptions(), "m", null, []);
+
+        Assert.IsType<ChatClientAgent>(agent);
+    }
+
     private sealed class CapturingHandler : HttpMessageHandler
     {
         public string? CapturedRequestBody { get; private set; }

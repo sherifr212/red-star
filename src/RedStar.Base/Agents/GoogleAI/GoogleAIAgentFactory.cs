@@ -8,6 +8,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
 using RedStar.Base.ModelListing;
+using RedStar.Base.Persistence;
 using RedStar.Base.Telemetry;
 
 namespace RedStar.Base.Agents.GoogleAI;
@@ -63,7 +64,6 @@ public static class GoogleAIAgentFactory
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrEmpty(modelId);
-        ArgumentNullException.ThrowIfNull(documentStore);
 
         RedStarTelemetry.CreateLogger("RedStar.Base.Agents.GoogleAI.GoogleAIAgentFactory")
             .LogBuildingAgent(modelId);
@@ -92,13 +92,8 @@ public static class GoogleAIAgentFactory
             chatClient = chatClient.AsBuilder().UseFunctionInvocation().Build();
         }
 
-        var agent = chatClient.AsAIAgent(new ChatClientAgentOptions
-        {
-            ChatOptions = chatOptions,
-            AIContextProviders = [new DbAIContextProvider(documentStore)],
-        });
-
-        return agent;
+        return chatClient.AsAIAgent(new ChatClientAgentOptions { ChatOptions = chatOptions }
+            .WithInferenceLogging(documentStore));
     }
 
     /// <summary>

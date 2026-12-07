@@ -27,7 +27,6 @@ dotnet test RedStar.slnx --filter "FullyQualifiedName~ChatSessionTests"   # sing
 dotnet test RedStar.slnx --filter "FullyQualifiedName~SendAsync_MergesInstructions_IntoChatOptions"  # single test
 dotnet run --project RedStar.Cli -- chat -p "hello"                      # one-shot prompt
 dotnet run --project RedStar.Cli -- models                               # list models on the server
-dotnet watch run --project RedStar.WebApp                                # web frontend, live-reloading
 ```
 
 `chat` (and the root command, which behaves identically) accepts every shared flag; `models` only
@@ -100,11 +99,6 @@ selects between them via a plain string (`AgentNames.Unsloth`/`AgentNames.LMStud
 `ChatCommandHandler`/`ModelsCommandHandler` pick the right factory/response-extractor/models-client
 with an explicit two-way switch on that string. A third agent grows that switch to three arms; a
 registry only becomes worth its indirection well past that.
-
-`RedStar.WebApp/` is an ASP.NET Core MVC web frontend (Lit + Vite + Tailwind, referencing
-`RedStar.Base`) — see `RedStar.WebApp/CLAUDE.md` for its architecture and
-`RedStar.WebApp/GETTING_STARTED.md` for setup, commands, and troubleshooting; both are nested inside
-that project rather than covered here.
 
 ### `RedStar.Cli` structure
 
@@ -489,6 +483,18 @@ no-auth mode: both the factory and `OpenRouterModelsClient` throw `InvalidOperat
 Config: `RedStar:Agents:OpenRouter:{BaseUrl,ApiKey,DefaultModel}` (`DefaultModel` is a `vendor/model` slug,
 default `openrouter/auto`). `OpenRouterModelsClient` lists `GET /models`, reporting every model as loaded.
 The response extractor is a no-op.
+
+### Inference logging (`RedStar.Base.Persistence`)
+
+`DbAIContextProvider` (an `AIContextProvider`) writes an `InferenceRequestPart` before and an
+`InferenceResponsePart` after every agent run to Marten's `IDocumentStore` (Postgres, registered in
+`RedStar.Cli/Program.cs` from `RedStarOptions.DbConnectionString`). Every agent factory takes an optional
+`IDocumentStore? documentStore` and attaches the provider through the single
+`ChatClientAgentOptions.WithInferenceLogging(documentStore)` extension -- don't construct
+`DbAIContextProvider` in a factory directly. A `null` store means no logging (the provider is simply not
+attached), which is what unit tests rely on; tests that want to assert what gets persisted use
+`RedStar.UnitTest/Fakes/InMemoryDocumentStore` (a `DispatchProxy`-based fake that records inserted
+documents in a list on `SaveChangesAsync`).
 
 ### Two HTTP paths, not one
 

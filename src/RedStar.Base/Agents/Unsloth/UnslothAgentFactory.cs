@@ -2,6 +2,8 @@ using System.ClientModel;
 using System.ClientModel.Primitives;
 using System.Text.Json;
 
+using Marten;
+
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
@@ -10,6 +12,7 @@ using OpenAI;
 using OpenAI.Chat;
 
 using RedStar.Base.ModelListing;
+using RedStar.Base.Persistence;
 using RedStar.Base.Telemetry;
 
 namespace RedStar.Base.Agents.Unsloth;
@@ -24,7 +27,8 @@ public static class UnslothAgentFactory
     /// <see cref="ChatOptions.Instructions"/> on every run by <see cref="ChatClientAgent"/>) rather than a
     /// message the caller has to manage.
     /// </summary>
-    public static AIAgent Create(HttpClient httpClient, RedStarOptions options, string modelId, string? instructions = null)
+    public static AIAgent Create(HttpClient httpClient, RedStarOptions options, string modelId, string? instructions = null,
+        IDocumentStore? documentStore = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentNullException.ThrowIfNull(options);
@@ -47,7 +51,8 @@ public static class UnslothAgentFactory
         var chatOptions = CreateChatOptions(options);
         chatOptions.Instructions = instructions;
 
-        return openAiClient.GetChatClient(modelId).AsAIAgent(new ChatClientAgentOptions { ChatOptions = chatOptions });
+        return openAiClient.GetChatClient(modelId).AsAIAgent(new ChatClientAgentOptions { ChatOptions = chatOptions }
+            .WithInferenceLogging(documentStore));
     }
 
     /// <summary>

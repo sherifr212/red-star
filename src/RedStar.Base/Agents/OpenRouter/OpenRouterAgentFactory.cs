@@ -1,6 +1,8 @@
 using System.ClientModel;
 using System.ClientModel.Primitives;
 
+using Marten;
+
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
@@ -8,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using OpenAI;
 using OpenAI.Chat;
 
+using RedStar.Base.Persistence;
 using RedStar.Base.Telemetry;
 
 namespace RedStar.Base.Agents.OpenRouter;
@@ -23,7 +26,8 @@ public static class OpenRouterAgentFactory
     /// <paramref name="modelId"/> is OpenRouter's <c>vendor/model</c> slug (e.g. <c>openai/gpt-4o-mini</c>).
     /// <paramref name="instructions"/> becomes the agent's system prompt.
     /// </summary>
-    public static AIAgent Create(HttpClient httpClient, RedStarOptions options, string modelId, string? instructions = null)
+    public static AIAgent Create(HttpClient httpClient, RedStarOptions options, string modelId, string? instructions = null,
+        IDocumentStore? documentStore = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentNullException.ThrowIfNull(options);
@@ -56,7 +60,8 @@ public static class OpenRouterAgentFactory
         var chatOptions = CreateChatOptions();
         chatOptions.Instructions = instructions;
 
-        return openAiClient.GetChatClient(modelId).AsAIAgent(new ChatClientAgentOptions { ChatOptions = chatOptions });
+        return openAiClient.GetChatClient(modelId).AsAIAgent(new ChatClientAgentOptions { ChatOptions = chatOptions }
+            .WithInferenceLogging(documentStore));
     }
 
     /// <summary>

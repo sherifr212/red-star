@@ -6,12 +6,10 @@ At its core is `RedStar.Base`, a client library that wraps the official [`OpenAI
 
 ## Components
 
-The repository is structured into several projects:
+The repository is structured into these projects:
 
 - **`RedStar.Cli`**: A rich command-line client (`redstar` executable) offering interactive REPL sessions or one-shot chats. It features a multi-box streaming console UI that renders reasoning, tool status, web search hits, and answers live as they stream in.
 - **`RedStar.Base`**: The core client library housing multiple agents (`Unsloth`, `LMStudio`, `ClaudeCode`, `GoogleAI`), chat sessions, model resolution, telemetry, and configuration.
-- **`RedStar.Controller`**: An ASP.NET Core gateway API that acts as a proxy to local AI server management endpoints (e.g., LM Studio's native models API).
-- **`RedStar.WebApp`**: An ASP.NET Core MVC web frontend built with TypeScript, Lit web components, Vite, and Tailwind CSS. (See [`src/RedStar.WebApp/GETTING_STARTED.md`](src/RedStar.WebApp/GETTING_STARTED.md) for detailed frontend setup instructions).
 
 ## Features
 
@@ -30,7 +28,6 @@ The repository is structured into several projects:
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
 - For local agents: An OpenAI-compatible LLM server reachable over HTTP (Unsloth Studio or LM Studio)
-- Node.js (current Active LTS) — only needed for `RedStar.WebApp`
 
 ## Getting started
 
@@ -145,13 +142,11 @@ cd src
 dotnet test RedStar.slnx
 ```
 
-Tests use xUnit, split across unit test projects (e.g. `RedStar.UnitTest`, `RedStar.UnitTest.Cli`, `RedStar.UnitTest.Controller`). They fake the underlying model/HTTP/subprocess clients rather than hitting real servers.
+Tests use xUnit, split across unit test projects (`RedStar.UnitTest`, `RedStar.UnitTest.Cli`). They fake the underlying model/HTTP/subprocess clients rather than hitting real servers.
 
 ## Further Reading
 
-- [`CLAUDE.md`](CLAUDE.md) — The main architectural walkthrough for the backend projects (`RedStar.Base`, `RedStar.Cli`).
-- [`src/RedStar.WebApp/CLAUDE.md`](src/RedStar.WebApp/CLAUDE.md) — Architectural overview of the Vite/Lit frontend pipeline.
-- [`src/RedStar.WebApp/GETTING_STARTED.md`](src/RedStar.WebApp/GETTING_STARTED.md) — How to run and work on the WebApp.
+- [`CLAUDE.md`](CLAUDE.md) — The architectural walkthrough for the projects (`RedStar.Base`, `RedStar.Cli`).
 
 ## Contributing
 
