@@ -532,7 +532,7 @@ assert via `FakeChatClient.LastMessages`/`LastOptions` plus `ChatSession.Message
 
 A separate console app (`redstar-agent`, built to `build/agent/` so its `appsettings*.json` don't collide
 with `redstar`'s in `build/`) implementing [tape.systems](https://tape.systems/)' tape/anchor/handoff model
-on top of `RedStar.Base`'s GoogleAI/LMStudio factories. See `src/RedStar.Agent/README.md` for the concept
+on top of `RedStar.Base`'s GoogleAI/LMStudio/OpenRouter factories. See `src/RedStar.Agent/README.md` for the concept
 mapping. Invariants a change must keep:
 
 - **The tape is append-only.** `ITapeStore` has no update/delete; `SeedAsync` only writes into an empty
@@ -549,9 +549,11 @@ mapping. Invariants a change must keep:
   entries, opens with the anchor's inherited state as a user-role note, keeps only tool calls whose result
   is also in view (a handoff splits a call from its result across the anchor), defers correction/anchor
   notes past open tool batches, and guarantees a leading user turn.
-- **Provider choice is CLI-only.** `AgentOptionsFactory` binds the same `RedStar:Agents:{GoogleAI,LMStudio}`
-  sections as `redstar` but ignores `RedStar:Agent` (so a `RedStar__Agent=Unsloth` set for the CLI can't
-  leak in); `--agent` defaults to GoogleAI. A new provider = an entry in `SupportedAgents` plus a branch
-  in `ProviderAgentBuilder`.
+- **The command line sets only the provider and its model.** `AgentSettings` has `--agent`, `--model` and
+  `-p` (the turn's input) and nothing else -- endpoints, keys, thinking/sampling and every `TapeAgent:*`
+  setting are configuration-only by design; don't add flags for them. `AgentOptionsFactory` binds the same
+  `RedStar:Agents:{GoogleAI,LMStudio,OpenRouter}` sections as `redstar` but ignores `RedStar:Agent` (so a
+  `RedStar__Agent=Unsloth` set for the CLI can't leak in); `--agent` defaults to GoogleAI. A new provider =
+  an entry in `SupportedAgents` plus a branch in `ProviderAgentBuilder`.
 - No `IDocumentStore` is passed to the factories (no Marten/Postgres dependency); the tape is the record.
 

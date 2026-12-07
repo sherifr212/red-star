@@ -7,6 +7,7 @@ using RedStar.Agent.Infrastructure;
 using RedStar.Agent.Runtime;
 using RedStar.Base.Agents.GoogleAI;
 using RedStar.Base.Agents.LMStudio;
+using RedStar.Base.Agents.OpenRouter;
 using RedStar.Base.ModelListing;
 
 using Spectre.Console.Cli;
@@ -26,9 +27,10 @@ if (!Console.IsOutputRedirected)
 var services = new ServiceCollection();
 
 // Same typed-client pipeline as redstar: LM Studio may run without auth (ConditionalAuthHandler strips the
-// placeholder credential), Gemini always sends its own key.
+// placeholder credential); Gemini and OpenRouter always send a real key.
 services.AddHttpClient<GoogleAIHttpClient>();
 services.AddHttpClient<LMStudioHttpClient>().AddHttpMessageHandler(() => new ConditionalAuthHandler());
+services.AddHttpClient<OpenRouterHttpClient>();
 services.AddSingleton<ProviderAgentBuilder>();
 services.AddTransient<AgentCommand>();
 

@@ -3,6 +3,7 @@ using Microsoft.Agents.AI;
 using RedStar.Base;
 using RedStar.Base.Agents.GoogleAI;
 using RedStar.Base.Agents.LMStudio;
+using RedStar.Base.Agents.OpenRouter;
 using RedStar.Base.ModelListing;
 
 namespace RedStar.Agent.Runtime;
@@ -17,7 +18,8 @@ internal sealed record ProviderAgent(AIAgent Agent, string Provider, string Endp
 /// runner supplies tape tools per call as declarations so it can record every call and result on the tape.
 /// No document store is passed either: the tape is this agent's record.
 /// </summary>
-internal sealed class ProviderAgentBuilder(GoogleAIHttpClient googleAIHttpClient, LMStudioHttpClient lmStudioHttpClient)
+internal sealed class ProviderAgentBuilder(
+    GoogleAIHttpClient googleAIHttpClient, LMStudioHttpClient lmStudioHttpClient, OpenRouterHttpClient openRouterHttpClient)
 {
     public async Task<ProviderAgent> BuildAsync(RedStarOptions options, string instructions, CancellationToken cancellationToken)
     {
@@ -37,6 +39,25 @@ internal sealed class ProviderAgentBuilder(GoogleAIHttpClient googleAIHttpClient
             var modelId = selection.Model!.Id;
             var agent = LMStudioAgentFactory.Create(lmStudioHttpClient.HttpClient, options, modelId, instructions);
             return new ProviderAgent(agent, AgentNames.LMStudio, lmStudio.BaseUrl, modelId, selection.InfoMessage);
+        }
+
+        if (string.Equals(options.Agent, AgentNames.OpenRouter, StringComparison.OrdinalIgnoreCase))
+        {
+            var openRouter = options.Agents.OpenRouter;
+
+            // Same check as redstar: the configured slug must be one OpenRouter actually lists, so a typo fails
+            // here with a clear message instead of as an opaque error on the first turn.
+            var models = await new OpenRouterModelsClient(openRouterHttpClient.HttpClient, options)
+                .ListAsync(cancellationToken).ConfigureAwait(false);
+            var selection = ModelSelector.SelectDefault(models, openRouter.DefaultModel);
+            if (!selection.Succeeded)
+            {
+                throw new InvalidOperationException(selection.ErrorMessage);
+            }
+
+            var modelId = selection.Model!.Id;
+            var agent = OpenRouterAgentFactory.Create(openRouterHttpClient.HttpClient, options, modelId, instructions);
+            return new ProviderAgent(agent, AgentNames.OpenRouter, openRouter.BaseUrl, modelId, selection.InfoMessage);
         }
 
         var googleAI = options.Agents.GoogleAI;

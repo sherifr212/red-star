@@ -23,6 +23,7 @@ public sealed class AgentOptionsFactoryTests
     [Theory]
     [InlineData("lmstudio", AgentNames.LMStudio)]
     [InlineData("GoogleAI", AgentNames.GoogleAI)]
+    [InlineData("openrouter", AgentNames.OpenRouter)]
     public void AgentFlag_IsMatchedCaseInsensitively(string flag, string expected)
     {
         var (options, _) = AgentOptionsFactory.Build(Config(), new AgentOverrides(Agent: flag));
@@ -32,7 +33,6 @@ public sealed class AgentOptionsFactoryTests
 
     [Theory]
     [InlineData("Unsloth")]
-    [InlineData("OpenRouter")]
     [InlineData("ClaudeCode")]
     public void UnsupportedProviders_AreRejected(string flag)
     {
@@ -41,16 +41,17 @@ public sealed class AgentOptionsFactoryTests
     }
 
     [Fact]
-    public void ProviderSections_BindLikeTheCli_AndFlagsOverrideOnlyTheActiveProvider()
+    public void ProviderSettingsComeFromConfig_AndTheModelFlagOverridesOnlyTheActiveProvider()
     {
         var config = Config(
             ("RedStar:Agents:GoogleAI:ApiKey", "from-config"),
             ("RedStar:Agents:GoogleAI:DefaultModel", "gemini-config"),
+            ("RedStar:Agents:GoogleAI:ThinkingEffort", "High"),
+            ("RedStar:Agents:GoogleAI:IncludeThoughts", "false"),
             ("RedStar:Agents:GoogleAI:HostedTools:googleSearch", "true"),
             ("RedStar:Agents:LMStudio:DefaultModel", "lm-config"));
 
-        var (options, _) = AgentOptionsFactory.Build(
-            config, new AgentOverrides(Model: "gemini-flag", ThinkingEffort: "High", IncludeThoughts: false));
+        var (options, _) = AgentOptionsFactory.Build(config, new AgentOverrides(Model: "gemini-flag"));
 
         Assert.Equal("from-config", options.Agents.GoogleAI.ApiKey);
         Assert.Equal("gemini-flag", options.Agents.GoogleAI.DefaultModel);
@@ -60,28 +61,39 @@ public sealed class AgentOptionsFactoryTests
         Assert.Equal("lm-config", options.Agents.LMStudio.DefaultModel);
     }
 
-    [Fact]
-    public void LMStudioFlags_LandOnTheLMStudioSection()
+    [Theory]
+    [InlineData("LMStudio")]
+    [InlineData("OpenRouter")]
+    public void ModelFlag_LandsOnTheSelectedProvider_AndConnectionSettingsStayFromConfig(string agent)
     {
         var (options, _) = AgentOptionsFactory.Build(
-            Config(("RedStar:Agents:GoogleAI:DefaultModel", "gemini-config")),
-            new AgentOverrides(Agent: "LMStudio", Endpoint: "http://box:1234/v1", Model: "qwen"));
+            Config(
+                ("RedStar:Agents:GoogleAI:DefaultModel", "gemini-config"),
+                ($"RedStar:Agents:{agent}:BaseUrl", "http://box/v1"),
+                ($"RedStar:Agents:{agent}:ApiKey", "key-from-config")),
+            new AgentOverrides(Agent: agent, Model: "vendor/model"));
 
-        Assert.Equal("http://box:1234/v1", options.Agents.LMStudio.BaseUrl);
-        Assert.Equal("qwen", options.Agents.LMStudio.DefaultModel);
+        var (baseUrl, apiKey, model) = agent == "LMStudio"
+            ? (options.Agents.LMStudio.BaseUrl, options.Agents.LMStudio.ApiKey, options.Agents.LMStudio.DefaultModel)
+            : (options.Agents.OpenRouter.BaseUrl, options.Agents.OpenRouter.ApiKey, options.Agents.OpenRouter.DefaultModel);
+        Assert.Equal(("http://box/v1", "key-from-config", "vendor/model"), (baseUrl, apiKey, model));
         Assert.Equal("gemini-config", options.Agents.GoogleAI.DefaultModel);
     }
 
     [Fact]
-    public void TapeSection_BindsAndFlagsOverride()
+    public void TapeSection_ComesFromConfig()
     {
         var (_, tape) = AgentOptionsFactory.Build(
-            Config(("TapeAgent:Session", "work"), ("TapeAgent:ContextBudgetTokens", "1000"), ("TapeAgent:MaxStepsPerRun", "5")),
-            new AgentOverrides(MaxSteps: 9));
+            Config(
+                ("TapeAgent:Session", "work"), ("TapeAgent:ContextBudgetTokens", "1000"), ("TapeAgent:MaxStepsPerRun", "5"),
+                ("TapeAgent:ShowReasoning", "false"), ("TapeAgent:Ephemeral", "true")),
+            new AgentOverrides());
 
         Assert.Equal("work", tape.Session);
         Assert.Equal(1000, tape.ContextBudgetTokens);
-        Assert.Equal(9, tape.MaxStepsPerRun);
+        Assert.Equal(5, tape.MaxStepsPerRun);
+        Assert.False(tape.ShowReasoning);
+        Assert.True(tape.Ephemeral);
     }
 
     [Fact]
@@ -92,6 +104,7 @@ public sealed class AgentOptionsFactoryTests
 
         Assert.Equal(AgentNames.GoogleAI, options.Agent);
         Assert.False(string.IsNullOrEmpty(options.Agents.GoogleAI.DefaultModel));
+        Assert.Equal("openrouter/auto", options.Agents.OpenRouter.DefaultModel);
         Assert.True(tape.MaxStepsPerRun > 0);
     }
 }
