@@ -4,6 +4,7 @@ using RedStar.Agent.Tapes;
 
 namespace RedStar.UnitTest.Agent;
 
+[Trait(TestCategories.Name, TestCategories.Tapes)]
 public sealed class TapeTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "redstar-tape-tests-" + Guid.NewGuid().ToString("N"));

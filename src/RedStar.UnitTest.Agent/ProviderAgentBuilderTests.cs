@@ -14,6 +14,7 @@ using RedStar.Base.ModelListing;
 
 namespace RedStar.UnitTest.Agent;
 
+[Trait(TestCategories.Name, TestCategories.Configuration)]
 public sealed class ProviderAgentBuilderTests
 {
     private const string KiloModels = """

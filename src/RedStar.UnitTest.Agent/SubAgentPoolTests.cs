@@ -13,6 +13,7 @@ using RedStar.UnitTest.Agent.Fakes;
 namespace RedStar.UnitTest.Agent;
 
 /// <summary>The orchestrator side. Every sub-agent here is a real A2A endpoint in memory, reached through MAF's client.</summary>
+[Trait(TestCategories.Name, TestCategories.Orchestration)]
 public sealed class SubAgentPoolTests
 {
     private static SubAgentBrief Task(string name, string agent = "") => new()

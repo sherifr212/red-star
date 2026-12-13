@@ -17,6 +17,7 @@ using RedStar.UnitTest.Agent.Fakes;
 namespace RedStar.UnitTest.Agent;
 
 /// <summary>The worker side, driven through MAF's A2A client against a real A2A endpoint in memory.</summary>
+[Trait(TestCategories.Name, TestCategories.Orchestration)]
 public sealed class SubAgentWorkerTests
 {
     private static readonly SubAgentBrief Brief = new()

@@ -69,12 +69,14 @@ dotnet test RedStar.slnx
 dotnet test RedStar.slnx --filter "FullyQualifiedName~ChatSessionTests"                          # one class
 dotnet test RedStar.slnx --filter "FullyQualifiedName~SendAsync_MergesInstructions_IntoChatOptions" # one test
 dotnet test RedStar.Agent.slnx                                                                    # agent only
+dotnet test RedStar.Agent.slnx --filter "Category=Orchestration"                                  # one agent test group
 dotnet run --project RedStar.Cli -- chat -p "hello"
 dotnet run --project RedStar.Cli -- models
 dotnet run --project RedStar.Agent -- -p "hello"
 ```
 
-Repo-root scripts: `build.cmd` (CLI only), `build-agent.cmd` (agent only), `test.cmd` (all tests).
+Repo-root scripts: `build.cmd` (CLI only), `build-agent.cmd` (agent only), `test.cmd` (all tests),
+`test-agent.cmd [Category]` (the agent's tests, or one group of them).
 VS Code tasks and launch configurations are in `.vscode/`.
 
 Build output goes to `build/` (CLI) and `build/agent/` (agent), not `bin/`. The two apps use separate folders
@@ -82,6 +84,25 @@ because each copies its own `appsettings*.json` next to its executable.
 
 A normal test run has 2 skipped tests: the live LM Studio MCP tests, which only run when
 `REDSTAR_LMSTUDIO_LIVE_KEY` and `REDSTAR_LMSTUDIO_LIVE_MODEL` are set.
+
+### Running tests
+
+Run the smallest set that can catch what a change might break, and widen it as the work firms up:
+
+| When | Run |
+| --- | --- |
+| While iterating on a change | the affected group or class only: `test-agent.cmd <Category>` for the agent (groups in [its test guide](src/RedStar.UnitTest.Agent/AGENTS.md#test-categories)), a `--filter` on the class for Base and Cli |
+| At a major step (a feature or fix complete in one project) | that project's whole suite, e.g. `test-agent.cmd` or `dotnet test RedStar.UnitTest.Cli` |
+| Before every commit, and after a change in `RedStar.Base` or to shared packages | the whole solution: `dotnet test RedStar.slnx` (`test.cmd`) |
+
+**Keep test output small.** Run tests with minimal verbosity (`--logger "console;verbosity=minimal"`;
+`test-agent.cmd` already uses it), so a run prints only its summary and any failures. Agents shouldn't pull full
+build or test logs into their context.
+
+**If `testhost` crashes with "Access is denied"** (`Win32Exception (5)` in `ProcessHelper.SetExitCallback`), the
+repo folder carries a Low integrity label, usually left by a sandboxing tool. Executables built under it run at Low
+integrity and can't open their Medium-integrity parent. Check with `icacls <repo> | findstr Mandatory`, and reset
+it with `icacls <repo> /setintegritylevel "(OI)(CI)M"`.
 
 ## Configuration and secrets
 
@@ -127,8 +148,9 @@ flags on top. Provider settings live under `RedStar:Agents:<Provider>:*` (env va
 
 - Work on a branch and deliver through a pull request. Never push to `master`, never force-push, never skip
   hooks, and add new commits instead of amending pushed ones.
-- A change isn't done until `dotnet test RedStar.slnx` is green. New behavior gets tests in the matching test
-  project.
+- Iterate on the affected test group, but don't commit until `dotnet test RedStar.slnx` is green (see
+  [Running tests](#running-tests)). New behavior gets tests in the matching test project, and a new agent test
+  class gets a category.
 - **Keep these files current.** A change that moves, renames or adds something these files describe updates the
   relevant `AGENTS.md` in the same commit: the scoped file for project-local facts, this file for anything
   cross-project (layout, providers table, commands, conventions).

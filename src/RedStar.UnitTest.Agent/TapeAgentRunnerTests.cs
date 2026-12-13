@@ -9,6 +9,7 @@ using RedStar.UnitTest.Agent.Fakes;
 
 namespace RedStar.UnitTest.Agent;
 
+[Trait(TestCategories.Name, TestCategories.Runtime)]
 public sealed class TapeAgentRunnerTests
 {
     private static (TapeAgentRunner Runner, TapeSession Session) Build(

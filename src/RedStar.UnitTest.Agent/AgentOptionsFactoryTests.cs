@@ -5,6 +5,7 @@ using RedStar.Base;
 
 namespace RedStar.UnitTest.Agent;
 
+[Trait(TestCategories.Name, TestCategories.Configuration)]
 public sealed class AgentOptionsFactoryTests
 {
     private static IConfiguration Config(params (string Key, string? Value)[] values) =>

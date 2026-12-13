@@ -26,6 +26,7 @@ here are the executable form of that guide's invariants.
 | `SubAgentWorkerTests` | The child side: a reply carries only the final answer (reasoning and tool traffic stay on the sub-agent's tape), the brief as the whole opening context, progress notes with tool names but never arguments, follow-ups in the same A2A context on the same tape, a second context rejected, condensing and then truncating an over-long reply, the step limit's best-effort reply, model failure as a failed task that leaves the worker serving, the agent card, brief validation, and `SubAgentUpdate.Classify` (raw status text, RedStar metadata or none, `input-required`, plain-message replies) |
 | `SubAgentPoolTests` | The orchestrator side: tasks in one call run in parallel, own `__sub__<n>` tapes and `sa<n>` ids (unique across restarts and forks), closing least-recently-used idle sub-agents at the limit, refusing only when working ones fill it, `subagent_close`, progress keeping a slow sub-agent alive, silence/crash/cancellation killing one and reporting it failed, a turn the agent reports failed as an error reply that keeps the sub-agent, follow-up routing, the reply-size backstop, dispose closing live and releasing failed ones, external A2A agents (routing by `agent`, no process or tape, follow-ups, `input_required`, unknown names failing up front, the tools describing them, connector config validation), an orchestrator run through `subagent_delegate` seeing only the contracted replies, helpful errors for empty tool arguments, role-specific instructions, and the worker's start info |
 | `ConsoleRunObserverTests` | Redirected stdout getting only the final answer (narration from tool steps held back), terminal output streaming, and the tagged `<result>` rendering of sub-agent replies |
+| `CategoryConventionTests` (in `TestCategories.cs`) | Every test class has exactly one known category (see [Test categories](#test-categories)) |
 | `ProviderAgentBuilderTests` | Kilo routing through `ProviderAgentBuilder` against a fake gateway: model listing, rejecting a model that isn't listed, no `Authorization` header without a key, `DefaultProvider` routing |
 
 ## Fakes and patterns
@@ -71,11 +72,38 @@ here are the executable form of that guide's invariants.
 - A protocol or orchestration change: cover the child side in `SubAgentWorkerTests` and the orchestrator side in
   `SubAgentPoolTests`, and keep the end-to-end `Orchestrator_DelegatesThroughTheTool_...` test passing.
 
+## Test categories
+
+Every test class carries exactly one `[Trait(TestCategories.Name, TestCategories.X)]`, defined in
+`TestCategories.cs`. A category names the area under test and follows `RedStar.Agent`'s source folders, so the
+group to run after a change is the folder you changed. `CategoryConventionTests` fails when a class has no
+category or an unknown one, so a new test class must pick one (or add a category to `TestCategories.All`).
+
+| Category | Classes | Run it after changing |
+| --- | --- | --- |
+| `Tapes` | `TapeTests` | `Tapes/` |
+| `Context` | `ViewAssemblerTests` | `Context/` |
+| `Runtime` | `TapeAgentRunnerTests` | `Runtime/` (the loop, compaction, instructions) |
+| `Orchestration` | `SubAgentWorkerTests`, `SubAgentPoolTests` | `Orchestration/`, `Tools/SubAgentTools`, `Commands/WorkerCommand` |
+| `Terminal` | `ConsoleRunObserverTests` | `Terminal/` |
+| `Configuration` | `AgentOptionsFactoryTests`, `ProviderAgentBuilderTests` | `Configuration/`, `ProviderAgentBuilder`, tracked `appsettings*.json` |
+| `Conventions` | `CategoryConventionTests` | this test project's structure |
+
+A change that crosses areas runs each affected category, for example `Category=Runtime|Category=Orchestration`
+after a change to `TapeAgentRunner` that the workers depend on. The `Tapes`, `Context` and `Runtime` code sits
+under everything else, so a change there that alters behavior warrants the whole agent suite rather than one group.
+
 ## Running
 
-From `src/`:
+From the repo root, `test-agent.cmd` runs every agent test and `test-agent.cmd <Category>` runs one group, both
+with minimal console output. The equivalent commands from `src/`:
 
 ```
-dotnet test RedStar.Agent.slnx
-dotnet test RedStar.slnx --filter "FullyQualifiedName~RedStar.UnitTest.Agent"
+dotnet test RedStar.Agent.slnx                                                  # every agent test
+dotnet test RedStar.Agent.slnx --filter "Category=Orchestration"                # one group
+dotnet test RedStar.Agent.slnx --filter "Category=Runtime|Category=Orchestration" # several groups
+dotnet test RedStar.Agent.slnx --filter "FullyQualifiedName~SubAgentPoolTests"  # one class
 ```
+
+When to run which (a single group, the whole project, the whole solution) is set out in the root
+[AGENTS.md](../../AGENTS.md#running-tests).

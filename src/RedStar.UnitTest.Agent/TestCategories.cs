@@ -1,0 +1,71 @@
+using System.Reflection;
+
+namespace RedStar.UnitTest.Agent;
+
+/// <summary>
+/// The agent tests' subgroups, one xUnit <c>Category</c> trait per test class. Run one group with
+/// <c>dotnet test RedStar.Agent.slnx --filter "Category=Orchestration"</c> (or <c>test-agent.cmd Orchestration</c>).
+/// </summary>
+/// <remarks>
+/// A category names the area of <c>RedStar.Agent</c> under test and mostly follows its source folders, so the group
+/// to run after a change is the folder that changed. The one exception is <see cref="Configuration"/>, which also
+/// takes <c>ProviderAgentBuilder</c> (in <c>Runtime/</c>): provider selection and routing are a configuration
+/// concern, and the loop tests in <see cref="Runtime"/> never touch them. <see cref="CategoryConventionTests"/>
+/// fails when a test class has no category or one that isn't listed here.
+/// </remarks>
+internal static class TestCategories
+{
+    /// <summary>The trait name used with <see cref="TraitAttribute"/>.</summary>
+    public const string Name = "Category";
+
+    /// <summary><c>Tapes/</c>: the store, handoff, correction, repair, fork and merge.</summary>
+    public const string Tapes = "Tapes";
+
+    /// <summary><c>Context/</c>: view assembly from the tape.</summary>
+    public const string Context = "Context";
+
+    /// <summary><c>Runtime/</c>: the tape-agent loop and compaction.</summary>
+    public const string Runtime = "Runtime";
+
+    /// <summary><c>Orchestration/</c> and the <c>subagent_*</c> tools: workers, the pool, A2A, external agents.</summary>
+    public const string Orchestration = "Orchestration";
+
+    /// <summary><c>Terminal/</c>: console rendering.</summary>
+    public const string Terminal = "Terminal";
+
+    /// <summary><c>Configuration/</c> plus provider routing: options, tracked config files, <c>ProviderAgentBuilder</c>.</summary>
+    public const string Configuration = "Configuration";
+
+    /// <summary>Checks on the test project itself.</summary>
+    public const string Conventions = "Conventions";
+
+    public static IReadOnlyList<string> All { get; } = [Tapes, Context, Runtime, Orchestration, Terminal, Configuration, Conventions];
+}
+
+[Trait(TestCategories.Name, TestCategories.Conventions)]
+public sealed class CategoryConventionTests
+{
+    [Fact]
+    public void EveryTestClass_HasExactlyOneKnownCategory()
+    {
+        var testClasses = typeof(CategoryConventionTests).Assembly.GetTypes()
+            .Where(t => t.GetMethods().Any(m => m.GetCustomAttributes<FactAttribute>(inherit: true).Any()));
+
+        var problems = testClasses
+            .Select(t => (Type: t, Categories: Categories(t)))
+            .Where(c => c.Categories.Count != 1 || !TestCategories.All.Contains(c.Categories[0]))
+            .Select(c => $"{c.Type.Name}: [{string.Join(", ", c.Categories)}]")
+            .ToList();
+
+        Assert.True(problems.Count == 0, "Each test class needs exactly one [Trait(TestCategories.Name, TestCategories.X)]: " + string.Join("; ", problems));
+    }
+
+    /// <summary>The class's <c>Category</c> trait values. xUnit 2's <see cref="TraitAttribute"/> doesn't expose its
+    /// arguments, so they are read from the attribute metadata.</summary>
+    private static List<string> Categories(Type type) =>
+    [
+        .. type.GetCustomAttributesData()
+            .Where(d => d.AttributeType == typeof(TraitAttribute) && d.ConstructorArguments[0].Value as string == TestCategories.Name)
+            .Select(d => d.ConstructorArguments[1].Value as string ?? ""),
+    ];
+}

@@ -7,6 +7,7 @@ using RedStar.Agent.Tools;
 
 namespace RedStar.UnitTest.Agent;
 
+[Trait(TestCategories.Name, TestCategories.Terminal)]
 public sealed class ConsoleRunObserverTests
 {
     private static readonly RecordedToolCall Call = new("c1", SubAgentTools.Delegate, JsonDocument.Parse("{}").RootElement.Clone());
