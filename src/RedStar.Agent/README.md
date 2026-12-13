@@ -2,6 +2,8 @@
 
 A console agent built on [tape.systems](https://tape.systems/)' "tape + anchor + handoff" model of context.
 It uses `RedStar.Base`'s provider factories for the model and keeps its own state on a **tape**.
+By default it works as an **orchestrator**: it plans your request and delegates the work to sub-agent processes
+(see [Orchestrator and sub-agents](#orchestrator-and-sub-agents)).
 
 - Runs on **Google AI (Gemini)** by default, or on the provider set in `TapeAgent:DefaultProvider`.
 - `--agent LMStudio`, `--agent OpenRouter` or `--agent Kilo` switches providers for one run. Future providers will be chosen the same way.
@@ -32,7 +34,56 @@ The runner keeps no message list of its own: before every model call it rebuilds
 4. If the model made tool calls: append them, run each one, append the results, and go back to step 2. A `tape_handoff` call moves the view's origin, so the next step starts from the new anchor.
 5. If the model answered without tool calls: append the answer and the turn is done.
 
-Model tools: `tape_handoff`, `tape_search`, `tape_read`, `tape_anchors`, `tape_recall`, `tape_info`, `tape_correct` (and `session_query` when enabled).
+Model tools: `tape_handoff`, `tape_search`, `tape_read`, `tape_anchors`, `tape_recall`, `tape_info`, `tape_correct` (and `session_query` when enabled). The orchestrator also has `subagent_delegate`, `subagent_follow_up`, `subagent_close` and `subagent_list`.
+
+## Orchestrator and sub-agents
+
+With `TapeAgent:Orchestrate` on (the default), the agent you talk to never does the work itself:
+
+1. It plans the request into work items, as far as it can see at that moment, and re-plans as results arrive.
+2. It delegates them with `subagent_delegate`. Each work item starts a **sub-agent**: the same executable, run as
+   a child process (`redstar-agent worker`), on the same provider and model, recording to its own tape
+   (`<session>__sub__<n>`). Items in one call run **in parallel**. Items that need an earlier result go in a
+   later call (**serially**). A work item can instead go to an **external A2A agent** you configured in
+   `TapeAgent:RemoteAgents` (see [Sub-agents speak A2A](#sub-agents-speak-a2a)).
+3. The orchestrator writes each sub-agent's starting context, its brief: an `objective`, the `context` it needs
+   and nothing more, optional `constraints`, and an `output_contract` that says exactly what to reply and in
+   which format. The sub-agent sees only that brief, never the orchestrator's conversation.
+4. A sub-agent's reply is only its final answer, written to the contract. Its reasoning, tool calls and working
+   context stay on its own tape. Replies are capped at `SubAgentReplyMaxChars`: an over-long reply is condensed
+   on request, then cut.
+5. After replying, a sub-agent waits. The orchestrator can send it a narrow `subagent_follow_up` (it answers just
+   that question, from its own context) or end it with `subagent_close`. At most `MaxSubAgents` may be alive at
+   once; when more are needed, the least recently used idle ones are closed to make room. A sub-agent that runs
+   out of steps is asked for a best-effort partial reply.
+6. While a sub-agent works it sends progress notes (each step, and each tool it calls), shown as `⇄` lines. One that
+   stays silent for `SubAgentIdleTimeoutSeconds`, or crashes, is killed and reported as failed, and the rest of the
+   stage carries on.
+7. When the work is done, the orchestrator answers you with the assembled results. With `-p` and stdout redirected
+   to a file, only that final answer goes to stdout; the orchestrator's interim remarks go to stderr.
+
+Sub-agents show up as `⇄` markers on stderr. `,agents` lists them in an interactive session. Ctrl+C stops the
+turn and kills the sub-agents working on it. Set `TapeAgent:Orchestrate` to `false` for the single, solo agent.
+
+### Sub-agents speak A2A
+
+The orchestrator talks to every sub-agent over the [A2A (Agent2Agent) protocol](https://a2a-protocol.org/), through
+Microsoft Agent Framework's A2A client (`Microsoft.Agents.AI.A2A`). There is no RedStar-only protocol:
+
+- A local sub-agent process serves A2A (JSON-RPC, streaming) on a loopback port the OS picks, with its agent
+  card at `/.well-known/agent-card.json`. Requests need a per-process bearer token, so other local programs
+  can't drive it.
+- A turn is one A2A message: the rendered brief, or a follow-up in the same A2A conversation (`contextId`).
+  The sub-agent answers with an A2A task. `working` status updates carry the progress notes, the reply comes
+  back as an artifact, and the task ends `completed` or `failed`.
+- Any A2A agent can take a work item. List it under `TapeAgent:RemoteAgents` with a `Name`, the `Url` its card
+  is served under, an optional `Description` (shown to the orchestrator) and an optional `ApiKey` (sent as a
+  bearer token, never logged). The orchestrator sees the configured agents in the `subagent_delegate`
+  description and sends an item to one by setting the task's `agent` field. An external agent gets the same
+  brief, its reply is capped the same way, and it can take follow-ups. One that asks a question back
+  (`input-required`) comes back with status `input_required`.
+- Card addresses are checked before anything is sent. Only the configured URL's host (or `AllowedHosts`) may
+  receive requests, and plain `http` is accepted only on loopback, so a card can't steer your key elsewhere.
 
 ## Usage
 
@@ -46,7 +97,7 @@ dotnet run --project RedStar.Agent -- --agent Kilo -p "hello"                 # 
 
 Solution: `src/RedStar.Agent.slnx` holds only the agent, `RedStar.Base` and the agent tests (`dotnet build`/`dotnet test` it from `src/`); `src/RedStar.slnx` still holds everything.
 
-Interactive commands start with `,`: `,help`, `,info`, `,anchors`, `,view`, `,tail`, `,search`, `,handoff`, `,compact`, `,fork`, `,merge`, `,tapes`, `,quit`.
+Interactive commands start with `,`: `,help`, `,info`, `,anchors`, `,view`, `,tail`, `,search`, `,handoff`, `,compact`, `,fork`, `,merge`, `,tapes`, `,agents`, `,quit`.
 Ctrl+C stops the running turn. Whatever was produced before the stop stays on the tape.
 
 ## Configuration
@@ -55,7 +106,7 @@ Config is layered `appsettings.json` → `appsettings.local.json` → environmen
 
 - **Providers.** `RedStar:Agents:GoogleAI:*`, `RedStar:Agents:LMStudio:*`, `RedStar:Agents:OpenRouter:*` and `RedStar:Agents:Kilo:*` are the same sections and keys `redstar` reads. Endpoints, API keys, thinking effort, sampling and hosted tools are all set there.
 - **Provider choice.** `--agent` wins; without it, `TapeAgent:DefaultProvider` (`GoogleAI`, `LMStudio`, `OpenRouter` or `Kilo`) picks the provider; when that is empty too, GoogleAI. An unsupported value in either place is an error, not a silent fallback. `RedStar:Agent` (the CLI's key) is ignored. `--model` overrides the chosen provider's `DefaultModel`.
-- **Tape.** The `TapeAgent:*` section holds `DefaultProvider`, `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery`, `SystemPrompt`, `ShowReasoning` and `Ephemeral`.
+- **Tape.** The `TapeAgent:*` section holds `DefaultProvider`, `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery`, `SystemPrompt`, `ShowReasoning`, `Ephemeral`, and the orchestration keys `Orchestrate`, `MaxSubAgents`, `SubAgentReplyMaxChars`, `SubAgentIdleTimeoutSeconds` and `RemoteAgents` (external A2A agents: `Name`, `Url`, `Description`, `ApiKey`, `AllowedHosts`).
 
 [`appsettings.local.sample.json`](appsettings.local.sample.json) is a commented reference copy of every setting: copy it to `appsettings.local.json` and fill in your values. `appsettings.local.json` is git-ignored (every `*.local.json` is, in `src/` and `build/`), so your keys stay on your machine. API keys can also come from the `RedStar__Agents__<Provider>__ApiKey` environment variables.
 

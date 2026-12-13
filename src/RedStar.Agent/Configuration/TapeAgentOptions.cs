@@ -55,6 +55,38 @@ internal sealed class TapeAgentOptions
     /// <summary>Keep the tape in memory only: nothing is written to <see cref="TapeDirectory"/>.</summary>
     public bool Ephemeral { get; set; }
 
+    /// <summary>
+    /// Orchestrator mode (the default): the agent plans the user's request and delegates the work to sub-agents,
+    /// each a <c>redstar-agent worker</c> child process with its own tape, instead of doing it itself. False runs the
+    /// single, solo agent.
+    /// </summary>
+    public bool Orchestrate { get; set; } = true;
+
+    /// <summary>
+    /// Most sub-agents alive (working, or idle awaiting a follow-up) at once. When a new stage needs room, idle ones are
+    /// closed least recently used first; only working ones can make a delegation fail on this limit.
+    /// </summary>
+    public int MaxSubAgents { get; set; } = 4;
+
+    /// <summary>
+    /// Longest reply a sub-agent may hand back, in characters. The sub-agent is told the limit, asked once to
+    /// condense a longer reply, and then cut to it, so delegation can't flood the orchestrator's context.
+    /// </summary>
+    public int SubAgentReplyMaxChars { get; set; } = 6000;
+
+    /// <summary>
+    /// Longest a working sub-agent may go without sending a progress note (one per step and tool call) or its reply
+    /// before it is terminated and reported failed. An inactivity limit, not a total: a slow sub-agent that keeps
+    /// making progress is never cut off, a stuck one is.
+    /// </summary>
+    public int SubAgentIdleTimeoutSeconds { get; set; } = 300;
+
+    /// <summary>
+    /// External A2A agents the orchestrator may delegate to, by name, besides its own local sub-agents. Sub-agents talk
+    /// A2A whether local or external, so any A2A-compliant agent can take a work item.
+    /// </summary>
+    public List<RemoteAgentOptions> RemoteAgents { get; set; } = [];
+
     public string ResolveTapeDirectory() =>
         !string.IsNullOrWhiteSpace(TapeDirectory)
             ? Environment.ExpandEnvironmentVariables(TapeDirectory)

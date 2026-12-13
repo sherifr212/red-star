@@ -33,13 +33,25 @@ internal sealed class TapeTools
 
     private readonly TapeSession _session;
     private readonly bool _allowCrossSession;
+    private readonly SubAgentTools? _subAgents;
 
-    public TapeTools(TapeSession session, bool allowCrossSession)
+    /// <param name="session">The tape the tools act on.</param>
+    /// <param name="allowCrossSession">Adds <see cref="SessionQuery"/>.</param>
+    /// <param name="subAgents">The orchestrator's sub-agent tools, offered and dispatched alongside the tape tools;
+    /// null for a solo agent or a sub-agent.</param>
+    public TapeTools(TapeSession session, bool allowCrossSession, SubAgentTools? subAgents = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         _session = session;
         _allowCrossSession = allowCrossSession;
-        Declarations = BuildDeclarations(allowCrossSession);
+        _subAgents = subAgents;
+        var declarations = BuildDeclarations(allowCrossSession);
+        if (subAgents is not null)
+        {
+            declarations.AddRange(subAgents.Declarations);
+        }
+
+        Declarations = declarations;
     }
 
     public IReadOnlyList<AITool> Declarations { get; }
@@ -60,6 +72,8 @@ internal sealed class TapeTools
                 Info => await InfoAsync(cancellationToken).ConfigureAwait(false),
                 Correct => await CorrectAsync(args, cancellationToken).ConfigureAwait(false),
                 SessionQuery when _allowCrossSession => await SessionQueryAsync(args, cancellationToken).ConfigureAwait(false),
+                _ when _subAgents is not null && SubAgentTools.Handles(name) =>
+                    await _subAgents.InvokeAsync(name, args, cancellationToken).ConfigureAwait(false),
                 _ => new ToolOutcome($"error: unknown tool '{name}'", IsError: true),
             };
         }

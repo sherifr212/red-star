@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 using RedStar.Agent.Commands;
 using RedStar.Agent.Infrastructure;
+using RedStar.Agent.Orchestration;
 using RedStar.Agent.Runtime;
 using RedStar.Base.Agents.GoogleAI;
 using RedStar.Base.Agents.Kilo;
@@ -35,12 +36,16 @@ services.AddHttpClient<OpenRouterHttpClient>();
 services.AddHttpClient<KiloHttpClient>().AddHttpMessageHandler(() => new ConditionalAuthHandler());
 services.AddSingleton<ProviderAgentBuilder>();
 services.AddTransient<AgentCommand>();
+services.AddTransient<WorkerCommand>();
 
 var app = new CommandApp<AgentCommand>(new TypeRegistrar(services));
 app.Configure(config =>
 {
     config.SetApplicationName("redstar-agent");
     config.Settings.StrictParsing = true;
+
+    // A sub-agent process, started by an orchestrator over stdin/stdout -- not for interactive use.
+    config.AddCommand<WorkerCommand>(ProcessSubAgentLauncher.WorkerCommandName).IsHidden();
 });
 
 return await app.RunAsync(args);

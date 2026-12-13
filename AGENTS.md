@@ -21,7 +21,7 @@ A .NET 10 toolkit for talking to LLM backends through one abstraction: the Micro
 | --- | --- | --- |
 | `src/RedStar.Base` | library | The provider factories, models clients, options, `ChatSession`, telemetry surface and inference logging. |
 | `src/RedStar.Cli` | `redstar` (`build/RedStar.Cli.exe`) | Spectre.Console chat CLI: one-shot or REPL, a streaming multi-box UI, and a `models` command. |
-| `src/RedStar.Agent` | `redstar-agent` (`build/agent/RedStar.Agent.exe`) | A [tape.systems](https://tape.systems/)-style agent: append-only tape, anchors, handoffs, views. |
+| `src/RedStar.Agent` | `redstar-agent` (`build/agent/RedStar.Agent.exe`) | A [tape.systems](https://tape.systems/)-style agent: append-only tape, anchors, handoffs, views. By default an orchestrator that delegates work over A2A to sub-agent child processes of itself or to external A2A agents. |
 | `src/RedStar.UnitTest` | tests | Tests for `RedStar.Base`. |
 | `src/RedStar.UnitTest.Cli` | tests | Tests for `RedStar.Cli`. |
 | `src/RedStar.UnitTest.Agent` | tests | Tests for `RedStar.Agent`. |
@@ -110,8 +110,14 @@ flags on top. Provider settings live under `RedStar:Agents:<Provider>:*` (env va
 - **Explicit switches over registries.** Hosts pick a provider's factory, extractor and models client with an
   explicit branch on `AgentNames`. That's deliberate; add a branch for a new provider rather than inventing a
   plugin registry.
-- **Scoped warning suppression.** The OpenAI SDK's experimental `ChatCompletionOptions.Patch` raises `SCME0001`.
-  Suppress it with a `#pragma` around the call; never project-wide.
+- **Scoped warning suppression.** Experimental APIs raise diagnostics: the OpenAI SDK's `ChatCompletionOptions.Patch`
+  raises `SCME0001`, MAF's `A2AAgentOptions.AllowAgentCardHostsInsecureHttp` raises `MAAI001`. Suppress each with
+  a `#pragma` around the call; never project-wide.
+- **Framework versions move together.** MAF (`Microsoft.Agents.AI*` 1.29), `Microsoft.Extensions.AI` (11.1) and
+  every `Microsoft.Extensions.*` package (11.0.x) are upgraded as one set, across all projects: MAF requires the
+  11.x extensions, and a project left on 10.x fails the build with NU1605 (package downgrade). `RedStar.Base` pins
+  `System.Text.Json` above the version MAF pulls in, which has a known vulnerability (NU1903); drop the pin only
+  when MAF's own dependency is past it.
 - **Two HTTP paths.** Model listing uses hand-rolled `HttpClient` + `System.Text.Json` clients; chat goes
   through the provider SDKs. Keep that split (see `src/RedStar.Base/AGENTS.md`).
 - **Typed HttpClients.** Each HTTP provider has a typed client wrapper (`<Provider>HttpClient`) registered with

@@ -1,0 +1,70 @@
+using System.Text.Json;
+
+using RedStar.Agent.Orchestration;
+using RedStar.Agent.Tapes;
+using RedStar.Agent.Terminal;
+using RedStar.Agent.Tools;
+
+namespace RedStar.UnitTest.Agent;
+
+public sealed class ConsoleRunObserverTests
+{
+    private static readonly RecordedToolCall Call = new("c1", SubAgentTools.Delegate, JsonDocument.Parse("{}").RootElement.Clone());
+
+    [Fact]
+    public void RedirectedOutput_GetsOnlyTheFinalAnswer_NotNarrationFromToolSteps()
+    {
+        var answer = new StringWriter();
+        var observer = new ConsoleRunObserver(showReasoning: false, answer, holdText: true);
+
+        observer.OnTextDelta("I'll delegate ");
+        observer.OnTextDelta("this first.");
+        observer.OnStepFinished(1);
+        observer.OnToolCall(Call);
+        observer.OnTextDelta("Canberra");
+        observer.OnStepFinished(2);
+        observer.EndLine();
+
+        Assert.Equal("Canberra" + Environment.NewLine, answer.ToString());
+    }
+
+    [Fact]
+    public void TerminalOutput_StreamsTextAsItArrives()
+    {
+        var answer = new StringWriter();
+        var observer = new ConsoleRunObserver(showReasoning: false, answer, holdText: false);
+
+        observer.OnTextDelta("Can");
+        Assert.Equal("Can", answer.ToString());
+
+        observer.OnTextDelta("berra");
+        observer.EndLine();
+        Assert.Equal("Canberra" + Environment.NewLine, answer.ToString());
+    }
+
+    [Fact]
+    public void Replies_AreTaggedBlocksWithTheTextVerbatim()
+    {
+        var outcome = SubAgentTools.Replies(
+            [
+                new SubAgentReply("sa1", "say \"hi\"", SubAgentStatuses.Ok, "line one\n\"quoted\"\n"),
+                new SubAgentReply("sa2", "empty", SubAgentStatuses.Ok, "", Truncated: true),
+                new SubAgentReply("sa3", "broken", SubAgentStatuses.Error, "crashed"),
+            ],
+            []);
+
+        Assert.False(outcome.IsError); // a partly failed stage is data, not a tool error
+        Assert.Contains("<result id=\"sa1\" name=\"say 'hi'\" status=\"ok\">\nline one\n\"quoted\"\n</result>", outcome.Output.ReplaceLineEndings("\n"));
+        Assert.Contains("<result id=\"sa2\" name=\"empty\" status=\"ok\" truncated=\"true\">", outcome.Output);
+        Assert.Contains("(empty reply)", outcome.Output);
+        Assert.Contains("status=\"error\"", outcome.Output);
+    }
+
+    [Fact]
+    public void Replies_AllFailed_IsAToolError()
+    {
+        var outcome = SubAgentTools.Replies([new SubAgentReply("sa1", "x", SubAgentStatuses.Error, "crashed")], []);
+
+        Assert.True(outcome.IsError);
+    }
+}

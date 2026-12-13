@@ -17,10 +17,11 @@ have a `TypeRegistrar`, for example). Duplicating that small glue is preferred t
 | `Tapes/` | `TapeEntry` (+ kinds, origins, event names, `AnchorState`), `ITapeStore`, `JsonlTapeStore`, `InMemoryTapeStore`, `TapeNames`, `Tape` (append helpers, handoff, correct, fork/merge), `TapeJson` |
 | `Context/` | `ViewAssembler` (`ViewOrigin`, `TapeView`), `TapeProjection` |
 | `Runtime/` | `TapeAgentRunner` (the loop), `TapeSession`, `ProviderAgentBuilder`, `AgentInstructions`, `IRunObserver` |
-| `Tools/` | `TapeTools` (model-callable tools as declarations), `ToolArguments` |
+| `Tools/` | `TapeTools` (model-callable tools as declarations), `SubAgentTools` (the orchestrator's `subagent_*` tools), `ToolArguments` |
+| `Orchestration/` | `SubAgentBrief`; `SubAgentA2A` (A2A conventions, `SubAgentStatuses`, `SubAgentUpdate.Classify`); `SubAgentWorker` (child side, an A2A `IAgentHandler`) and `SubAgentHost` (its loopback A2A endpoint); `SubAgentPool` (orchestrator side); `ProcessSubAgentLauncher` (`ISubAgentLauncher`, `ISubAgentConnection`); `RemoteAgentConnector` (external A2A agents) |
 | `Terminal/` | `ConsoleRunObserver` (rendering), `ReplCommands` (`,help`, `,handoff`, `,fork`, ...) |
-| `Configuration/` | `AgentOptionsFactory`, `TapeAgentOptions` |
-| `Commands/` | `AgentCommand` (the only command), `AgentSettings` |
+| `Configuration/` | `AgentOptionsFactory`, `TapeAgentOptions`, `RemoteAgentOptions` |
+| `Commands/` | `AgentCommand` (the default command), `AgentSettings`, `WorkerCommand` (hidden `worker`: a sub-agent process), `WorkerSettings` |
 
 The folder is named `Terminal`, not `Console`: a `RedStar.Agent.Console` namespace would shadow `System.Console`.
 
@@ -59,14 +60,106 @@ These hold the design together. A change that breaks one is wrong even if the te
   A merge appends only the fork's new entries to the parent, tagged `meta.merged_from`. An empty delta writes
   nothing.
 - **One process per tape.** `JsonlTapeStore` serializes appends within one process and tolerates a torn last
-  line. There is no cross-process lock, so two `redstar-agent` processes must not share a session.
+  line. There is no cross-process lock, so two `redstar-agent` processes must not share a session. Each
+  sub-agent process records to its own `<parent>__sub__<n>` tape (the first free `n`) for the same reason.
+
+## Orchestrator and sub-agents
+
+With `TapeAgent:Orchestrate` on (the default) the agent is an **orchestrator**: it plans the user's request and
+delegates the work, never doing it itself (`AgentInstructions.Orchestrator`). Each work item goes to a
+**sub-agent**: a child process of the same executable running the hidden `worker` command, or an external A2A
+agent from configuration.
+
+- **The protocol is A2A.** Every sub-agent is an A2A agent, and the pool reaches each one through MAF's
+  `A2AAgent` client (`Microsoft.Agents.AI.A2A`), with one `AgentSession` (an A2A `contextId`) for its life. A
+  turn is one streamed message carrying the rendered brief or follow-up. A RedStar worker answers it with an A2A
+  task: `working` status updates with a progress note, the reply as an artifact, then `completed` (with
+  `redstar.status`/`redstar.truncated` metadata) or `failed` (the reason as the status message).
+  `SubAgentUpdate.Classify` maps any agent's events. It reads status text from the raw event, because MAF drops
+  the message from working/completed updates. A plain A2A `Message` reply counts as the whole reply. An agent
+  without RedStar metadata is simply `ok`, and `input-required` becomes `input_required`.
+- **Process.** `ProcessSubAgentLauncher` starts `<exe> worker --agent <provider> --model <model>` with the
+  orchestrator's *resolved* provider and model. The tape name goes in `TapeAgent__Session` and a fresh random
+  token in `REDSTAR_SUBAGENT_TOKEN`; everything else comes from the same configuration and environment.
+  - **Hosting.** The worker hosts its `SubAgentWorker` with `SubAgentHost`: Kestrel on loopback port 0, JSON-RPC
+    at `/`, and the card at `/.well-known/agent-card.json`. Every request needs the bearer token.
+  - **Endpoint handshake.** The worker then writes `redstar-a2a-endpoint <url>` as its only stdout line. The
+    launcher reads it and resolves the card.
+  - **Why not MAF's bridge.** `SubAgentHost` uses the A2A SDK's task server with our own handler, not MAF's
+    `AddA2AServer`/`MapA2AJsonRpc`. MAF's bridge, as registered, returns one aggregated message, which cannot
+    carry progress.
+  - **Lifetime.** Stdin carries only the lifetime: closing it (pool dispose, or the orchestrator dying) stops
+    the worker. It ignores Ctrl+C, and `Console.Out` points at stderr.
+  - **One conversation per worker.** A worker serves exactly one A2A conversation (one tape). It rejects a
+    second `contextId`, or a message while a turn runs.
+- **External agents.** `TapeAgent:RemoteAgents` lists A2A agents by `Name` and `Url`. A brief whose `agent`
+  names one goes to `RemoteAgentConnector` instead of the launcher: no process, no tape, same brief, same reply
+  cap (the pool's backstop is the only cap there) and follow-ups.
+  - **Address checks.** Card addresses are checked before anything is sent: only the URL's host, or
+    `AllowedHosts`, may receive requests, and plain http is accepted only on loopback. `ApiKey` goes only into
+    the `Authorization` header.
+  - **HTTP clients.** Each agent and each child gets its own `HttpClient`, not a typed factory client, because
+    each carries its own credentials and has no overall timeout.
+- **Progress is liveness, not content.** `SubAgentWorker.ProgressObserver` sends a note per step and per tool
+  name, never tool arguments or results, through a channel so the runner never blocks on the network. The pool
+  logs notes as `⇄` markers and never passes them to the orchestrator model. Each streamed update restarts the
+  inactivity clock: `SubAgentIdleTimeoutSeconds` bounds silence, not total turn time, so a slow but working
+  sub-agent is never cut off. An external agent that streams nothing for that long is dropped the same way.
+- **The brief is the whole starting context.** `subagent_delegate` takes `objective`, `context`,
+  `output_contract` (required: what to reply and in which format), `constraints`, and optionally `agent` (an
+  external agent's name). `SubAgentBrief.Render` turns
+  them into the sub-agent's first user message. Nothing from the orchestrator's tape is sent along.
+- **Only the contracted result comes back.** A reply carries `RunResult.FinalText` and nothing else: no
+  reasoning, tool traffic or tape. `SubAgentReplyMaxChars` is enforced twice. The worker asks the model once to
+  condense an over-long reply, then cuts it and flags `truncated`. The pool cuts again as a backstop. Follow-ups
+  are framed (`SubAgentBrief.RenderFollowUp`, by the pool) to answer only what is asked. A turn that hits `MaxStepsPerRun`
+  gets one request for a best-effort reply (`RenderStepLimit`), returned with status `step_limit`.
+- **Replies reach the model as tagged text.** `SubAgentTools.Replies` renders `<result id name status>` blocks
+  with the reply verbatim, not JSON, so code and multi-line replies aren't escaped onto one line. The tool result
+  is an error only when every item failed.
+- **Parallel vs serial.** One `subagent_delegate` or `subagent_follow_up` call runs all its items concurrently
+  and returns when every one has replied, so successive calls are serial stages.
+- **Lifetime.** A sub-agent stays alive after replying and keeps its own context for follow-ups. It counts
+  against `MaxSubAgents` until `subagent_close`. Models forget to close, so when a stage needs room the pool closes
+  the least recently used *idle* sub-agents and the tool result says which. Only *working* sub-agents can make a
+  delegation fail on the limit. Silence past the idle timeout, a crash or a protocol error kills a sub-agent and
+  reports it `failed`; that fails one item, not the stage. A turn the agent itself reports `failed` is an `error`
+  reply, and the sub-agent stays idle for a follow-up. The pool disposes failed connections too when it is
+  disposed, so killed children never leak process handles or clients. Cancelling the orchestrator's turn kills its working
+  sub-agents. `AgentCommand` disposes the pool, closing every live one, when it exits.
+- **Ids follow tapes.** A sub-agent's id is `sa<n>` for its tape `<parent>__sub__<n>`, and tapes already in the
+  store are skipped. So on a resumed session, new ids never reuse ones the orchestrator's tape mentions from
+  earlier runs; those sub-agents are gone, and `Find` says so. An `n` whose id this run already uses is skipped
+  too, which matters after `,fork` changes the parent name.
+- **One level deep.** `WorkerCommand` always runs `AgentRole.SubAgent` with tape tools only, whatever
+  `Orchestrate` says. A sub-agent never delegates further.
+- **Recorded as ordinary tool calls.** Delegations, follow-ups and replies sit on the orchestrator's tape as
+  `subagent_*` tool call/result pairs. `TapeTools` dispatches them to `SubAgentTools`, so the runner loop is
+  unchanged.
+
+## A2A packages
+
+- **What is referenced.** `Microsoft.Agents.AI.A2A` (MAF's client: `A2AAgent`, `A2ACardResolver.GetAIAgentAsync`),
+  `A2A.AspNetCore` (the A2A SDK's `A2AServer`, `MapA2A`, `MapWellKnownAgentCard`, used only by `SubAgentHost`),
+  and the `Microsoft.AspNetCore.App` framework reference for Kestrel. The test project adds
+  `Microsoft.AspNetCore.TestHost`.
+- **Keep the SDK version in step with MAF.** `A2A.AspNetCore` must be the same `A2A` SDK version that
+  `Microsoft.Agents.AI.A2A` depends on; check its dependency when upgrading MAF.
+- **Both are prerelease** (`-rc`/`-preview`), and their APIs still move. When upgrading, re-check these against
+  the new versions:
+  - which update contents MAF drops (`SubAgentUpdate.Classify` reads raw events because of that);
+  - how task metadata reaches `AgentResponseUpdate.AdditionalProperties` (`redstar.status`, `redstar.truncated`);
+  - whether MAF's hosting bridge can now stream task progress. If it can, `SubAgentHost` could move onto it.
+  - whether `MAAI001` still applies to `AllowAgentCardHostsInsecureHttp`.
+- **A2A conventions** live in `SubAgentA2A`: the metadata keys, the stdout endpoint announcement and the token
+  environment variable. Change them there and in the worker tests together.
 
 ## Command line vs configuration
 
 **The command line sets only the provider and its model.** `AgentSettings` has `--agent`, `-m|--model`, and
-`-p|--prompt` (the turn's input, not configuration), and nothing else. Endpoints, keys, thinking and sampling,
-and every `TapeAgent:*` setting are configuration-only by design. Don't add flags for them; that was an explicit
-decision.
+`-p|--prompt` (the turn's input, not configuration), and nothing else. The hidden `worker` command takes only
+`--agent` and `--model` too. Endpoints, keys, thinking and sampling, and every `TapeAgent:*` setting are
+configuration-only by design. Don't add flags for them; that was an explicit decision.
 
 `AgentOptionsFactory.Build`:
 
@@ -85,11 +178,14 @@ decision.
 - `MaxStepsPerRun` (24), `ContextBudgetTokens` (32000), `AutoHandoff`, `AllowCrossSessionQuery` (adds the
   read-only `session_query` tool).
 - `SystemPrompt` (appended to `AgentInstructions`), `ShowReasoning`, `Ephemeral` (in-memory tape).
+- `Orchestrate` (true), `MaxSubAgents` (4), `SubAgentReplyMaxChars` (6000), `SubAgentIdleTimeoutSeconds` (300),
+  `RemoteAgents` (`[]`; items `Name`, `Url`, `Description`, `ApiKey`, `AllowedHosts`).
 
 Config files: `appsettings.json` is the tracked template. `appsettings.local.sample.json` is the tracked,
 commented reference that users copy to the git-ignored `appsettings.local.json`. **When a key changes, update
 the template and the sample (and your own local file).** A test checks that both tracked files parse and list
-every supported provider and `TapeAgent:DefaultProvider`.
+every supported provider, `TapeAgent:DefaultProvider` and the orchestration keys (`RemoteAgents` must be an array,
+empty in both).
 
 ## Providers (`ProviderAgentBuilder`)
 
@@ -107,9 +203,12 @@ telemetry exporter here; the tape is the record.
 
 ## Output
 
-`ConsoleRunObserver` writes the answer to **stdout**. Reasoning (dimmed), tool and handoff markers, and errors
-go to **stderr**, so `redstar-agent -p ... > answer.txt` captures only the answer. `IRunObserver` methods all
-have no-op defaults, so the runner works headless (tests use `NullRunObserver`).
+`ConsoleRunObserver` writes the answer to **stdout**. Reasoning (dimmed), tool and handoff markers, sub-agent
+lifecycle markers (`⇄ sa1 ... started/replied/closed`), and errors go to **stderr**, so
+`redstar-agent -p ... > answer.txt` captures only the answer. When stdout is redirected, each step's text is held
+until the step ends: a step that called tools sends its text to stderr as narration, so an orchestrator's
+"I'll delegate ..." never lands in the file. On a terminal, text streams as it arrives. `IRunObserver` methods all have no-op defaults, so
+the runner works headless (tests use `NullRunObserver`).
 
 ## Build and run
 
@@ -120,6 +219,11 @@ have no-op defaults, so the runner works headless (tests use `NullRunObserver`).
   `RedStar Agent (...)`, which run from `build/agent`.
 - **Live smoke test with no key:** set `TapeAgent__Ephemeral=true` and `TapeAgent__DefaultProvider=Kilo`, then
   run `RedStar.Agent.exe -p "Reply with exactly: ok"`. It uses Kilo's free model and writes nothing to disk.
+  It also exercises orchestration end to end: the sub-agent processes inherit both variables.
+- **Tests and child processes.** No test starts a real process or opens a socket. The fakes host real
+  `SubAgentWorker`s (or scripted A2A handlers) in `SubAgentHost` on ASP.NET's in-memory test server and connect
+  MAF's `A2AAgent` to them, so the whole A2A path is exercised. `ProcessSubAgentLauncher.BuildStartInfo` is tested
+  as data.
 
 ## Adding a provider
 

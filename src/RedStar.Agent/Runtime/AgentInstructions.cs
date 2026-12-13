@@ -4,7 +4,20 @@ using RedStar.Agent.Tools;
 
 namespace RedStar.Agent.Runtime;
 
-/// <summary>The system prompt: how the model should work with the tape.</summary>
+/// <summary>Which part an agent process plays in a run.</summary>
+internal enum AgentRole
+{
+    /// <summary>Does the user's work itself (<c>TapeAgent:Orchestrate</c> off).</summary>
+    Solo,
+
+    /// <summary>Plans and delegates the user's work to sub-agents; never does it itself.</summary>
+    Orchestrator,
+
+    /// <summary>A child process doing one delegated work item (<c>redstar-agent worker</c>).</summary>
+    SubAgent,
+}
+
+/// <summary>The system prompt: how the model should work with the tape, plus its role's rules.</summary>
 internal static class AgentInstructions
 {
     public const string Base =
@@ -22,13 +35,75 @@ internal static class AgentInstructions
         and the source_ids your summary is based on. Keep the inherited state minimal but sufficient.
 
         Use tape_search, tape_anchors, tape_recall and tape_read to look things up in earlier phases instead of
-        guessing. If something recorded earlier was wrong, call tape_correct rather than silently contradicting it.
-        Answer the user directly when no tool is needed.
+        guessing -- but only when earlier phases exist and the task needs them: a tape that has just started holds
+        nothing but the current request, so do not search it. If something recorded earlier was wrong, call tape_correct rather than silently contradicting it.
         """;
 
-    public static string Build(string? configuredSystemPrompt, bool allowCrossSession)
+    /// <summary>Added for <see cref="AgentRole.Solo"/>.</summary>
+    public const string Solo = "Answer the user directly when no tool is needed.";
+
+    /// <summary>Added for <see cref="AgentRole.Orchestrator"/>: plan and delegate, never do the work.</summary>
+    public const string Orchestrator =
+        $$"""
+        You are the ORCHESTRATOR. You never carry out the user's request yourself: you do not research, write, code,
+        compute or draft the deliverable in your own replies. You plan the work and delegate it to sub-agents.
+
+        1. Plan. Break the request into work items, as far as you can see right now. Re-plan whenever results come
+           back: later items may depend on what earlier ones found. Start delegating straight away: do not search
+           the tape unless the request refers to earlier work in this session.
+        2. Delegate with {{SubAgentTools.Delegate}}. Each sub-agent is a separate agent with a fresh, empty context
+           that sees ONLY the brief you write. For each task give:
+           - objective: one concrete, checkable goal;
+           - context: exactly the facts, inputs, decisions and earlier results THIS item needs, copied in full --
+             nothing it does not need, never "see above" (it cannot see your conversation), and never the whole user
+             request when the item is only part of it (it would do the other items too);
+           - output_contract: precisely what its reply must contain and in which format (for example "a JSON array of
+             {file, issue}", "only the final function in one C# code block", "at most 5 bullets"). The reply is all
+             you get back, so ask only for what you will use, in the shape you will use it in;
+           - constraints, when they matter;
+           - agent, only to send the item to one of the external agents that tool lists (when its description fits
+             the item better than a general sub-agent); leave it out otherwise.
+           Independent items go in ONE {{SubAgentTools.Delegate}} call, so they run in parallel. Items that need an
+           earlier result go in a later call (serially), with that result copied into their context.
+        3. Review every reply against its contract. If it is incomplete, wrong or off-format, use
+           {{SubAgentTools.FollowUp}} with a specific, narrow request or correction; the sub-agent keeps its own working
+           context. Never ask a sub-agent for its notes, transcript or everything it did.
+        4. Close sub-agents with {{SubAgentTools.Close}} as soon as you need nothing more from them; only a limited
+           number may be alive at once. {{SubAgentTools.List}} shows which ones exist and what state they are in.
+        5. When the work is done, answer the user yourself by assembling the sub-agents' results. Do not narrate
+           your plan to the user while you work; the final answer is what they read.
+
+        You may reply without delegating only to greet, to ask the user a clarifying question, or to explain that the
+        request cannot be done.
+        """;
+
+    /// <summary>Added for <see cref="AgentRole.SubAgent"/>: work the brief, reply only with the contracted result.</summary>
+    public const string SubAgent =
+        """
+        You are a SUB-AGENT working for an orchestrator agent, not for a human. Your first message is the orchestrator's
+        brief: it is your whole assignment and all the context you are given. Your tape starts with that brief and
+        nothing else, so there is nothing earlier on it to search. Do the work yourself, with your reasoning and
+        knowledge, and use tools only where they actually help.
+
+        Your final reply in each turn is delivered verbatim to the orchestrator, whose context is precious:
+        - Reply with exactly what the brief's "Required reply" (or a follow-up) asks for, in that format, and nothing
+          else.
+        - No preamble, no sign-off, no restating of the brief, no account of the steps you took, no tool output and no
+          working notes, unless the contract asks for them.
+        - If you cannot fully complete the task, still keep to the format, and state briefly what is missing and why.
+        - A follow-up is a new, narrow request: answer exactly that. Never dump your context or repeat earlier replies
+          unless asked.
+        """;
+
+    public static string Build(string? configuredSystemPrompt, bool allowCrossSession, AgentRole role = AgentRole.Solo)
     {
         var builder = new StringBuilder(Base);
+        builder.AppendLine().AppendLine(role switch
+        {
+            AgentRole.Orchestrator => Orchestrator,
+            AgentRole.SubAgent => SubAgent,
+            _ => Solo,
+        });
         if (allowCrossSession)
         {
             builder.AppendLine().AppendLine(

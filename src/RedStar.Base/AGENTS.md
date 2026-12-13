@@ -272,7 +272,8 @@ supports it.
   listens: the CLI's `TelemetryBootstrapper` builds the providers and exporters, and the agent configures none.
   With no listener, `StartActivity` returns null harmlessly, which is what tests rely on.
 - **Package note.** The project file does reference `OpenTelemetry.Extensions.Hosting`, but no Base code uses
-  it. Don't build on it here.
+  it. Don't build on it here. The project also pins `System.Text.Json` (see "Framework versions move together"
+  in the root guide); it is a security pin, not a feature dependency.
 
 ## Inference logging
 

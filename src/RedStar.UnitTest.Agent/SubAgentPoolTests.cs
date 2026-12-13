@@ -1,0 +1,486 @@
+using System.Text.Json;
+
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
+
+using RedStar.Agent.Configuration;
+using RedStar.Agent.Orchestration;
+using RedStar.Agent.Runtime;
+using RedStar.Agent.Tapes;
+using RedStar.Agent.Tools;
+using RedStar.UnitTest.Agent.Fakes;
+
+namespace RedStar.UnitTest.Agent;
+
+/// <summary>The orchestrator side. Every sub-agent here is a real A2A endpoint in memory, reached through MAF's client.</summary>
+public sealed class SubAgentPoolTests
+{
+    private static SubAgentBrief Task(string name, string agent = "") => new()
+    {
+        Name = name,
+        Objective = $"Do {name}.",
+        Context = "none",
+        OutputContract = "One word.",
+        Agent = agent,
+    };
+
+    private static SubAgentPool Pool(
+        ISubAgentLauncher launcher, int maxLive = 4, int replyMaxChars = 6000, TimeSpan? timeout = null, ITapeStore? store = null,
+        IRemoteAgentConnector? remote = null, List<string>? log = null) =>
+        new(launcher, store ?? new InMemoryTapeStore(), () => "main",
+            new SubAgentPoolOptions(maxLive, replyMaxChars, timeout ?? TimeSpan.FromSeconds(10)),
+            log is null ? null : line => { lock (log) { log.Add(line); } },
+            remote);
+
+    private static Task Hang(ScriptedTurn turn) => System.Threading.Tasks.Task.Delay(Timeout.Infinite, turn.CancellationToken);
+
+    [Fact]
+    public async Task Delegate_RunsAllTasksInParallel()
+    {
+        // Each sub-agent answers only once every sub-agent has received its task: a serial pool would deadlock.
+        var allReceived = new TaskCompletionSource();
+        var received = 0;
+        var launcher = new ScriptedSubAgentLauncher(async turn =>
+        {
+            if (Interlocked.Increment(ref received) == 3)
+            {
+                allReceived.SetResult();
+            }
+
+            await allReceived.Task;
+            await turn.ReplyAsync($"done {turn.TaskName}");
+        });
+        await using var pool = Pool(launcher);
+
+        var replies = (await pool.DelegateAsync([Task("a"), Task("b"), Task("c")]).WaitAsync(TimeSpan.FromSeconds(20))).Replies;
+
+        Assert.Equal(["done a", "done b", "done c"], replies.Select(r => r.Output));
+        Assert.Equal(["sa1", "sa2", "sa3"], replies.Select(r => r.Id));
+        Assert.All(pool.List(), i => Assert.Equal(SubAgentStates.Idle, i.State));
+    }
+
+    [Fact]
+    public async Task Delegate_GivesEachSubAgentItsOwnTape_SkippingTapesThatExist()
+    {
+        var store = new InMemoryTapeStore();
+        await new Tape(store, "main__sub__1").EnsureSessionStartAsync();
+        await using var pool = Pool(ScriptedSubAgentLauncher.Echo(), store: store);
+
+        await pool.DelegateAsync([Task("a"), Task("b")]);
+
+        Assert.Equal(["main__sub__2", "main__sub__3"], pool.List().Select(i => i.Tape));
+    }
+
+    [Fact]
+    public async Task Delegate_AtTheLiveLimit_ClosesTheLeastRecentlyUsedIdleSubAgents_AndSaysSo()
+    {
+        var launcher = ScriptedSubAgentLauncher.Echo();
+        await using var pool = Pool(launcher, maxLive: 2);
+        await pool.DelegateAsync([Task("a"), Task("b")]);
+        await pool.FollowUpAsync([("sa1", "more")]); // sa1 is now the more recently used
+
+        var stage = await pool.DelegateAsync([Task("c")]);
+
+        Assert.Equal(["sa2"], stage.Evicted);
+        Assert.Equal("sa3", stage.Replies[0].Id);
+        Assert.Equal([SubAgentStates.Idle, SubAgentStates.Closed, SubAgentStates.Idle], pool.List().Select(i => i.State));
+        Assert.True(launcher.Connections[1].Disposed);
+
+        var outcome = SubAgentTools.Replies(stage.Replies, stage.Evicted);
+        Assert.Contains("closed idle sub-agent(s) sa2", outcome.Output);
+    }
+
+    [Fact]
+    public async Task Delegate_RefusesOnlyWhenWorkingSubAgentsFillTheLimit()
+    {
+        var release = new TaskCompletionSource();
+        var launcher = new ScriptedSubAgentLauncher(async turn =>
+        {
+            await release.Task;
+            await turn.ReplyAsync("done");
+        });
+        await using var pool = Pool(launcher, maxLive: 1);
+        var running = pool.DelegateAsync([Task("busy")]);
+        await launcher.WaitForLaunchesAsync(1);
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => pool.DelegateAsync([Task("more")]));
+        Assert.Contains("still working", ex.Message);
+
+        release.SetResult();
+        await running;
+    }
+
+    [Fact]
+    public async Task Close_ShutsDownTheNamedSubAgents()
+    {
+        var launcher = ScriptedSubAgentLauncher.Echo();
+        await using var pool = Pool(launcher);
+        await pool.DelegateAsync([Task("a"), Task("b")]);
+
+        Assert.Equal(["sa1"], await pool.CloseAsync(["SA1"]));
+        Assert.Equal(["sa2"], await pool.CloseAsync([]));
+        Assert.Empty(await pool.CloseAsync(["sa1"])); // already closed
+        Assert.True(launcher.Connections[0].Disposed);
+    }
+
+    [Fact]
+    public async Task Ids_FollowTheTapeNumber_SoAResumedSessionNeverReusesAnEarlierId()
+    {
+        var store = new InMemoryTapeStore();
+        await new Tape(store, "main__sub__1").EnsureSessionStartAsync(); // left by an earlier run
+        await using var pool = Pool(ScriptedSubAgentLauncher.Echo(), store: store);
+
+        var stage = await pool.DelegateAsync([Task("a")]);
+
+        Assert.Equal("sa2", stage.Replies[0].Id);
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => pool.FollowUpAsync([("sa1", "x")]));
+        Assert.Contains("do not survive a restart", ex.Message);
+    }
+
+    [Fact]
+    public async Task Ids_StayUnique_WhenTheParentTapeChanges()
+    {
+        var parent = "main";
+        await using var pool = new SubAgentPool(
+            ScriptedSubAgentLauncher.Echo(), new InMemoryTapeStore(), () => parent, new SubAgentPoolOptions(4, 6000, TimeSpan.FromSeconds(10)));
+
+        await pool.DelegateAsync([Task("a")]);
+        parent = "main__fork__1"; // ,fork moved the orchestrator
+        await pool.DelegateAsync([Task("b")]);
+
+        Assert.Equal(["sa1", "sa2"], pool.List().Select(i => i.Id));
+        Assert.Equal(["main__sub__1", "main__fork__1__sub__2"], pool.List().Select(i => i.Tape));
+    }
+
+    [Fact]
+    public async Task Delegate_WithoutAnOutputContract_FailsBeforeAnythingStarts()
+    {
+        var launcher = ScriptedSubAgentLauncher.Echo();
+        await using var pool = Pool(launcher);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => pool.DelegateAsync([Task("a"), Task("b") with { OutputContract = "" }]));
+
+        Assert.Empty(launcher.Connections);
+    }
+
+    [Fact]
+    public async Task SubAgentThatEndsItsTurnWithoutReplying_IsReportedFailed_WithItsDiagnostics()
+    {
+        var launcher = new ScriptedSubAgentLauncher(turn => turn.Index == 0 ? System.Threading.Tasks.Task.CompletedTask : turn.ReplyAsync("fine"));
+        await using var pool = Pool(launcher);
+
+        var replies = (await pool.DelegateAsync([Task("crashes"), Task("works")])).Replies;
+
+        Assert.Equal(SubAgentStatuses.Error, replies[0].Status);
+        Assert.Contains("stderr: boom", replies[0].Output);
+        Assert.Equal("fine", replies[1].Output);
+        Assert.Equal([SubAgentStates.Failed, SubAgentStates.Idle], pool.List().Select(i => i.State));
+        Assert.True(launcher.Connections[0].Killed);
+        await Assert.ThrowsAsync<ArgumentException>(() => pool.FollowUpAsync([("sa1", "again?")]));
+    }
+
+    [Fact]
+    public async Task TurnTheAgentReportsAsFailed_IsAnErrorReply_ButTheSubAgentStaysAvailable()
+    {
+        var launcher = new ScriptedSubAgentLauncher(turn => turn.Number == 1 ? turn.FailAsync("model down") : turn.ReplyAsync("recovered"));
+        await using var pool = Pool(launcher);
+
+        var first = (await pool.DelegateAsync([Task("a")])).Replies[0];
+        var second = (await pool.FollowUpAsync([("sa1", "try again")]))[0];
+
+        Assert.Equal((SubAgentStatuses.Error, "model down"), (first.Status, first.Output));
+        Assert.Equal("recovered", second.Output);
+    }
+
+    [Fact]
+    public async Task SilentSubAgent_IsKilled_AndReportedFailed()
+    {
+        var launcher = new ScriptedSubAgentLauncher(Hang);
+        await using var pool = Pool(launcher, timeout: TimeSpan.FromMilliseconds(300));
+
+        var replies = (await pool.DelegateAsync([Task("slow")]).WaitAsync(TimeSpan.FromSeconds(20))).Replies;
+
+        Assert.Equal(SubAgentStatuses.Error, replies[0].Status);
+        Assert.Contains("sent nothing for", replies[0].Output);
+        Assert.True(launcher.Connections[0].Killed);
+    }
+
+    [Fact]
+    public async Task ProgressNotes_KeepASlowSubAgentAlive_AndAreLoggedButNeverReturned()
+    {
+        // Total work (10 x 60ms) is well past the 500ms inactivity limit, but no gap between updates comes close.
+        var launcher = new ScriptedSubAgentLauncher(async turn =>
+        {
+            for (var i = 1; i <= 10; i++)
+            {
+                await System.Threading.Tasks.Task.Delay(60, turn.CancellationToken);
+                await turn.ProgressAsync($"step {i}");
+            }
+
+            await turn.ReplyAsync("slow but done");
+        });
+        var log = new List<string>();
+        await using var pool = Pool(launcher, timeout: TimeSpan.FromMilliseconds(500), log: log);
+
+        var replies = (await pool.DelegateAsync([Task("slow")]).WaitAsync(TimeSpan.FromSeconds(20))).Replies;
+
+        Assert.Equal(SubAgentStatuses.Ok, replies[0].Status);
+        Assert.Equal("slow but done", replies[0].Output);
+        Assert.Contains(log, l => l.EndsWith("step 10", StringComparison.Ordinal));
+        Assert.Contains(log, l => l.Contains("replied in", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task CancellingTheOrchestratorsTurn_KillsWorkingSubAgents()
+    {
+        var launcher = new ScriptedSubAgentLauncher(Hang);
+        await using var pool = Pool(launcher);
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pool.DelegateAsync([Task("slow")], cts.Token));
+
+        Assert.True(launcher.Connections[0].Killed);
+        Assert.Equal(SubAgentStates.Failed, pool.List()[0].State);
+    }
+
+    [Fact]
+    public async Task FollowUp_GoesToTheNamedIdleSubAgent_AndUnknownIdsAreErrors()
+    {
+        await using var pool = Pool(ScriptedSubAgentLauncher.Echo());
+        await pool.DelegateAsync([Task("a"), Task("b")]);
+
+        var replies = await pool.FollowUpAsync([("sa2", "more")]);
+
+        Assert.Equal("follow:more", replies[0].Output);
+        Assert.Equal([1, 2], pool.List().Select(i => i.Turns));
+        await Assert.ThrowsAsync<ArgumentException>(() => pool.FollowUpAsync([("sa9", "x")]));
+        await Assert.ThrowsAsync<ArgumentException>(() => pool.FollowUpAsync([("sa1", "x"), ("sa1", "y")]));
+    }
+
+    [Fact]
+    public async Task OverLongReply_IsCutByThePoolAsABackstop()
+    {
+        var launcher = new ScriptedSubAgentLauncher(turn => turn.ReplyAsync(new string('z', 1000)));
+        await using var pool = Pool(launcher, replyMaxChars: 300);
+
+        var replies = (await pool.DelegateAsync([Task("chatty")])).Replies;
+
+        Assert.Equal(300, replies[0].Output.Length);
+        Assert.True(replies[0].Truncated);
+    }
+
+    [Fact]
+    public async Task Dispose_ShutsDownEveryLiveSubAgent_AndReleasesFailedOnes()
+    {
+        var launcher = new ScriptedSubAgentLauncher(turn => turn.Index == 0 ? System.Threading.Tasks.Task.CompletedTask : turn.ReplyAsync("ok"));
+        var pool = Pool(launcher);
+        await pool.DelegateAsync([Task("fails"), Task("a"), Task("b")]);
+
+        await pool.DisposeAsync();
+
+        Assert.All(launcher.Connections, c => Assert.True(c.Disposed));
+        Assert.Equal([SubAgentStates.Failed, SubAgentStates.Closed, SubAgentStates.Closed], pool.List().Select(i => i.State));
+    }
+
+    [Fact]
+    public async Task ExternalAgent_NamedInTheBrief_GetsTheItem_OverA2A_WithNoLocalProcessOrTape()
+    {
+        var launcher = ScriptedSubAgentLauncher.Echo();
+        string? seen = null;
+        var remote = new ScriptedRemoteConnector(
+            async turn =>
+            {
+                seen ??= turn.Prompt;
+                await turn.ReplyAsync(turn.TaskName is null ? "remote follow:" + turn.FollowUp : "remote " + turn.TaskName);
+            },
+            new RemoteAgentInfo("reviewer", "reviews code"));
+        await using var pool = Pool(launcher, remote: remote);
+
+        var stage = await pool.DelegateAsync([Task("review", agent: "Reviewer"), Task("local")]);
+        var followUp = await pool.FollowUpAsync([("sa1", "and the tests?")]);
+
+        Assert.Equal(["remote review", "local"], stage.Replies.Select(r => r.Output));
+        Assert.Equal("remote follow:and the tests?", followUp[0].Output);
+        Assert.Equal(["reviewer"], remote.Connected);
+        Assert.Equal(["main__sub__2"], launcher.LaunchedTapes);
+        Assert.Contains("## Required reply", seen); // it gets the same rendered brief as a local sub-agent
+        var info = pool.List();
+        Assert.Equal(("reviewer", ""), (info[0].Agent, info[0].Tape));
+        Assert.Equal(("", "main__sub__2"), (info[1].Agent, info[1].Tape));
+    }
+
+    [Fact]
+    public async Task UnknownExternalAgent_FailsBeforeAnythingStarts_AndNamesTheConfiguredOnes()
+    {
+        var launcher = ScriptedSubAgentLauncher.Echo();
+        var remote = new ScriptedRemoteConnector(turn => turn.ReplyAsync("x"), new RemoteAgentInfo("reviewer", ""));
+        await using var pool = Pool(launcher, remote: remote);
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => pool.DelegateAsync([Task("a"), Task("b", agent: "nope")]));
+
+        Assert.Contains("reviewer", ex.Message);
+        Assert.Empty(launcher.Connections);
+        Assert.Empty(remote.Connected);
+    }
+
+    [Fact]
+    public async Task ExternalAgentThatAsksForInput_ComesBackAsInputRequired()
+    {
+        var remote = new ScriptedRemoteConnector(
+            turn => turn.AskAsync("Which repository?"),
+            new RemoteAgentInfo("helper", ""));
+        await using var pool = Pool(ScriptedSubAgentLauncher.Echo(), remote: remote);
+
+        var reply = (await pool.DelegateAsync([Task("a", agent: "helper")])).Replies[0];
+
+        Assert.Equal(SubAgentStatuses.InputRequired, reply.Status);
+        Assert.Equal("Which repository?", reply.Output);
+        Assert.Equal(SubAgentStates.Idle, pool.List()[0].State);
+    }
+
+    [Fact]
+    public async Task Orchestrator_DelegatesThroughTheTool_AndSeesOnlyTheContractedReplies()
+    {
+        // Two real sub-agents behind real A2A endpoints. The first uses a tool and reasons before answering; none of
+        // that may reach the orchestrator.
+        var subA = new ScriptedChatClient(
+            [new TextReasoningContent("private"), new FunctionCallContent("x1", TapeTools.Info, new Dictionary<string, object?>())],
+            ScriptedChatClient.Text("RESULT-A"));
+        var subB = new ScriptedChatClient(ScriptedChatClient.Text("RESULT-B"));
+        var launcher = new InProcessSubAgentLauncher(subA, subB);
+
+        var orchestrator = new ScriptedChatClient(
+            ScriptedChatClient.Call("c1", SubAgentTools.Delegate, new()
+            {
+                ["tasks"] = JsonDocument.Parse(
+                    """
+                    [{"name":"a","objective":"do a","context":"ctx a","output_contract":"one word"},
+                     {"name":"b","objective":"do b","context":"ctx b","output_contract":"one word"}]
+                    """).RootElement.Clone(),
+            }),
+            ScriptedChatClient.Call("c2", SubAgentTools.Close, new()),
+            ScriptedChatClient.Text("A and B are done."));
+
+        var store = new InMemoryTapeStore();
+        var session = new TapeSession(store, "main");
+        await using var pool = new SubAgentPool(launcher, store, () => session.Current.Name, new SubAgentPoolOptions(4, 6000, TimeSpan.FromSeconds(20)));
+        var tools = new TapeTools(session, allowCrossSession: false, new SubAgentTools(pool));
+        var agent = orchestrator.AsAIAgent(new ChatClientAgentOptions { ChatOptions = new ChatOptions { Instructions = "orchestrate" } });
+        var runner = new TapeAgentRunner(agent, session, tools, new TapeAgentOptions());
+
+        var result = await runner.RunAsync("do a and b");
+
+        Assert.Equal("A and B are done.", result.FinalText);
+        Assert.Contains(orchestrator.Options[0]!.Tools!, t => t.Name == SubAgentTools.Delegate);
+        Assert.Equal(["main__sub__1", "main__sub__2"], launcher.LaunchedTapes.Order());
+
+        // The sub-agents got only their briefs.
+        var (callsA, callsB) = string.Join("\n", subA.Calls[0].Select(m => m.Text)).Contains("ctx a") ? (subA, subB) : (subB, subA);
+        var briefA = string.Join("\n", callsA.Calls[0].Select(m => m.Text));
+        Assert.Contains("ctx a", briefA);
+        Assert.DoesNotContain("do a and b", briefA);
+        Assert.DoesNotContain("ctx b", briefA);
+
+        // The orchestrator's next step saw both replies and nothing else from the sub-agents.
+        var delegated = orchestrator.Calls[1].SelectMany(m => m.Contents).OfType<FunctionResultContent>().Single().Result?.ToString();
+        Assert.Contains("RESULT-A", delegated);
+        Assert.Contains("RESULT-B", delegated);
+        Assert.DoesNotContain("private", delegated);
+        Assert.DoesNotContain("estimated_view_tokens", delegated); // sub-agent A's tape_info output
+
+        // ...and it is recorded on the orchestrator's tape as an ordinary call/result pair.
+        var entries = await session.Current.ReadAsync();
+        Assert.Equal(2, entries.Count(e => e.Kind == TapeEntryKinds.ToolResult));
+        Assert.All(pool.List(), i => Assert.Equal(SubAgentStates.Closed, i.State));
+    }
+
+    [Fact]
+    public async Task DelegateTool_ReportsBadArgumentsAsAToolError()
+    {
+        await using var pool = Pool(ScriptedSubAgentLauncher.Echo());
+        var tools = new TapeTools(new TapeSession(new InMemoryTapeStore(), "main"), allowCrossSession: false, new SubAgentTools(pool));
+
+        var outcome = await tools.InvokeAsync(SubAgentTools.Delegate, new Dictionary<string, object?>
+        {
+            ["tasks"] = JsonDocument.Parse("""[{"objective":"x","context":""}]""").RootElement.Clone(),
+        });
+
+        Assert.True(outcome.IsError);
+        Assert.Contains("output_contract", outcome.Output);
+    }
+
+    [Fact]
+    public async Task DelegateTool_WithNoTasks_ShowsTheExpectedShape()
+    {
+        await using var pool = Pool(ScriptedSubAgentLauncher.Echo());
+        var tools = new TapeTools(new TapeSession(new InMemoryTapeStore(), "main"), allowCrossSession: false, new SubAgentTools(pool));
+
+        var outcome = await tools.InvokeAsync(SubAgentTools.Delegate, new Dictionary<string, object?>());
+
+        Assert.True(outcome.IsError);
+        Assert.Contains("\"output_contract\"", outcome.Output);
+    }
+
+    [Fact]
+    public async Task Tools_DescribeTheConfiguredExternalAgents()
+    {
+        var remote = new ScriptedRemoteConnector(turn => turn.ReplyAsync("x"), new RemoteAgentInfo("reviewer", "reviews code"));
+        await using var pool = Pool(ScriptedSubAgentLauncher.Echo(), remote: remote);
+        var subAgentTools = new SubAgentTools(pool);
+
+        var delegateTool = subAgentTools.Declarations.Single(t => t.Name == SubAgentTools.Delegate);
+        var listed = await subAgentTools.InvokeAsync(SubAgentTools.List, new ToolArguments(new Dictionary<string, object?>()), CancellationToken.None);
+
+        Assert.Contains("reviewer (reviews code)", delegateTool.Description);
+        Assert.Contains("\"agent\"", ((AIFunctionDeclaration)delegateTool).JsonSchema.ToString());
+        Assert.Contains("\"external_agents\"", listed.Output);
+    }
+
+    [Fact]
+    public void Instructions_DependOnTheRole()
+    {
+        var orchestrator = AgentInstructions.Build(null, allowCrossSession: false, AgentRole.Orchestrator);
+        var subAgent = AgentInstructions.Build(null, allowCrossSession: false, AgentRole.SubAgent);
+        var solo = AgentInstructions.Build(null, allowCrossSession: false);
+
+        Assert.Contains(SubAgentTools.Delegate, orchestrator);
+        Assert.Contains("{file, issue}", orchestrator);
+        Assert.Contains("SUB-AGENT", subAgent);
+        Assert.DoesNotContain(SubAgentTools.Delegate, subAgent);
+        Assert.Contains(AgentInstructions.Solo, solo);
+        Assert.DoesNotContain("ORCHESTRATOR", solo);
+    }
+
+    [Theory]
+    [InlineData(@"C:\app\RedStar.Agent.exe", false)]
+    [InlineData(@"C:\Program Files\dotnet\dotnet.exe", true)]
+    public void Launcher_StartsTheWorkerCommand_OnTheResolvedProviderAndModel_WithItsOwnTapeAndToken(string processPath, bool viaMuxer)
+    {
+        var info = ProcessSubAgentLauncher.BuildStartInfo(processPath, @"C:\app\RedStar.Agent.dll", "Kilo", "kilo-auto/free", "main__sub__4", "t0k3n");
+
+        var expected = new List<string> { "worker", "--agent", "Kilo", "--model", "kilo-auto/free" };
+        if (viaMuxer)
+        {
+            expected.Insert(0, @"C:\app\RedStar.Agent.dll");
+        }
+
+        Assert.Equal(expected, info.ArgumentList);
+        Assert.Equal("main__sub__4", info.Environment["TapeAgent__Session"]);
+        Assert.Equal("t0k3n", info.Environment[SubAgentA2A.TokenEnvironmentVariable]);
+        Assert.DoesNotContain(info.ArgumentList, a => a.Contains("t0k3n", StringComparison.Ordinal)); // never on the command line
+        Assert.True(info.RedirectStandardInput && info.RedirectStandardOutput && info.RedirectStandardError);
+        Assert.False(info.UseShellExecute);
+    }
+
+    [Fact]
+    public void RemoteConnector_RejectsBadConfiguration()
+    {
+        Assert.Throws<ArgumentException>(() => new RemoteAgentConnector([new RemoteAgentOptions { Name = "", Url = "https://x" }]));
+        Assert.Throws<ArgumentException>(() => new RemoteAgentConnector([new RemoteAgentOptions { Name = "a", Url = "ftp://x" }]));
+        Assert.Throws<ArgumentException>(() => new RemoteAgentConnector(
+            [new RemoteAgentOptions { Name = "a", Url = "https://x" }, new RemoteAgentOptions { Name = "A", Url = "https://y" }]));
+
+        using var ok = new RemoteAgentConnector([new RemoteAgentOptions { Name = " reviewer ", Url = "https://x", Description = "reviews" }]);
+        Assert.Equal(new RemoteAgentInfo("reviewer", "reviews"), Assert.Single(ok.Agents));
+    }
+}

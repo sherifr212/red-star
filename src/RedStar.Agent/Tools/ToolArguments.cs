@@ -39,6 +39,26 @@ internal sealed class ToolArguments(IDictionary<string, object?>? arguments)
     public IReadOnlyList<long> GetInt64List(string name) =>
         [.. Items(Get(name)).Select(ToInt64).OfType<long>()];
 
+    /// <summary>An array of objects (e.g. a batch of tasks), each read with its own <see cref="ToolArguments"/>.</summary>
+    public IReadOnlyList<ToolArguments> GetObjectList(string name) =>
+        [.. Items(Get(name)).Select(item => item switch
+        {
+            JsonElement { ValueKind: JsonValueKind.Object } e => new ToolArguments(
+                e.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value.Clone(), StringComparer.Ordinal)),
+            JsonElement { ValueKind: JsonValueKind.String } e when e.GetString() is { } s && s.TrimStart().StartsWith('{') =>
+                FromJsonObject(s),
+            string s when s.TrimStart().StartsWith('{') => FromJsonObject(s),
+            IDictionary<string, object?> dictionary => new ToolArguments(dictionary),
+            _ => throw new ArgumentException($"'{name}' must be an array of objects."),
+        })];
+
+    private static ToolArguments FromJsonObject(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return new ToolArguments(
+            document.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value.Clone(), StringComparer.Ordinal));
+    }
+
     private object? Get(string name) => _arguments.TryGetValue(name, out var value) ? value : null;
 
     private static IEnumerable<object?> Items(object? value) => value switch

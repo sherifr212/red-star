@@ -166,7 +166,10 @@ public sealed class AgentOptionsFactoryTests
         var (_, tape) = AgentOptionsFactory.Build(
             Config(
                 ("TapeAgent:Session", "work"), ("TapeAgent:ContextBudgetTokens", "1000"), ("TapeAgent:MaxStepsPerRun", "5"),
-                ("TapeAgent:ShowReasoning", "false"), ("TapeAgent:Ephemeral", "true")),
+                ("TapeAgent:ShowReasoning", "false"), ("TapeAgent:Ephemeral", "true"), ("TapeAgent:Orchestrate", "false"),
+                ("TapeAgent:MaxSubAgents", "2"), ("TapeAgent:SubAgentReplyMaxChars", "1500"), ("TapeAgent:SubAgentIdleTimeoutSeconds", "60"),
+                ("TapeAgent:RemoteAgents:0:Name", "reviewer"), ("TapeAgent:RemoteAgents:0:Url", "https://agents.example.com/reviewer"),
+                ("TapeAgent:RemoteAgents:0:AllowedHosts:0", "api.example.com")),
             new AgentOverrides());
 
         Assert.Equal("work", tape.Session);
@@ -174,6 +177,21 @@ public sealed class AgentOptionsFactoryTests
         Assert.Equal(5, tape.MaxStepsPerRun);
         Assert.False(tape.ShowReasoning);
         Assert.True(tape.Ephemeral);
+        Assert.False(tape.Orchestrate);
+        Assert.Equal(2, tape.MaxSubAgents);
+        Assert.Equal(1500, tape.SubAgentReplyMaxChars);
+        Assert.Equal(60, tape.SubAgentIdleTimeoutSeconds);
+        var remote = Assert.Single(tape.RemoteAgents);
+        Assert.Equal(("reviewer", "https://agents.example.com/reviewer", "api.example.com"), (remote.Name, remote.Url, Assert.Single(remote.AllowedHosts)));
+    }
+
+    [Fact]
+    public void OrchestratorMode_IsOnByDefault()
+    {
+        var (_, tape) = AgentOptionsFactory.Build(Config(), new AgentOverrides());
+
+        Assert.True(tape.Orchestrate);
+        Assert.Equal(4, tape.MaxSubAgents);
     }
 
     [Theory]
@@ -199,6 +217,17 @@ public sealed class AgentOptionsFactoryTests
         }
 
         Assert.True(configuration.GetSection("TapeAgent:DefaultProvider").Exists(), $"{file} has no TapeAgent:DefaultProvider key");
+        Assert.True(tape.Orchestrate);
+        foreach (var key in new[] { "Orchestrate", "MaxSubAgents", "SubAgentReplyMaxChars", "SubAgentIdleTimeoutSeconds" })
+        {
+            Assert.True(configuration.GetSection($"TapeAgent:{key}").Exists(), $"{file} has no TapeAgent:{key} key");
+        }
+
+        // An empty array makes no configuration keys, so look for this one in the JSON itself.
+        using var json = System.Text.Json.JsonDocument.Parse(
+            File.ReadAllText(path), new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        Assert.Equal(System.Text.Json.JsonValueKind.Array, json.RootElement.GetProperty("TapeAgent").GetProperty("RemoteAgents").ValueKind);
+        Assert.Empty(tape.RemoteAgents); // examples stay commented out
     }
 
     private static string AgentProjectDirectory =>

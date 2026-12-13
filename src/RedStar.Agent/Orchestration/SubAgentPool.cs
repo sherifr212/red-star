@@ -1,0 +1,454 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+
+using Microsoft.Agents.AI;
+
+using RedStar.Agent.Tapes;
+
+namespace RedStar.Agent.Orchestration;
+
+/// <summary>Sub-agent lifecycle states as the orchestrator sees them.</summary>
+internal static class SubAgentStates
+{
+    /// <summary>Running a task or follow-up.</summary>
+    public const string Working = "working";
+
+    /// <summary>Replied; alive and waiting for a follow-up or to be closed.</summary>
+    public const string Idle = "idle";
+
+    /// <summary>Crashed, timed out, or broke the protocol; its process is gone.</summary>
+    public const string Failed = "failed";
+
+    /// <summary>Shut down, by the orchestrator or to make room for new sub-agents.</summary>
+    public const string Closed = "closed";
+}
+
+/// <summary>Limits for a <see cref="SubAgentPool"/>.</summary>
+/// <param name="MaxLive">Most sub-agents alive (working or idle) at once.</param>
+/// <param name="ReplyMaxChars">Longest reply handed to the orchestrator model.</param>
+/// <param name="IdleTimeout">Longest a working sub-agent may go without a progress note or its reply.</param>
+internal sealed record SubAgentPoolOptions(int MaxLive, int ReplyMaxChars, TimeSpan IdleTimeout);
+
+/// <summary>One sub-agent reply as handed to the orchestrator model.</summary>
+internal sealed record SubAgentReply(string Id, string Name, string Status, string Output, bool Truncated = false);
+
+/// <summary>The replies of one stage, plus the idle sub-agents closed to make room for it.</summary>
+internal sealed record SubAgentStageResult(IReadOnlyList<SubAgentReply> Replies, IReadOnlyList<string> Evicted);
+
+/// <summary>A sub-agent's current state, for <c>subagent_list</c> and <c>,agents</c>.</summary>
+/// <param name="Tape">A local sub-agent's tape; empty for an external agent.</param>
+/// <param name="Agent">Empty for a local sub-agent, else the external agent's configured name.</param>
+internal sealed record SubAgentInfo(string Id, string Name, string State, int Turns, string Tape, string Agent = "");
+
+/// <summary>
+/// The orchestrator's sub-agents: starts (or connects to) them, runs turns on them over A2A, and shuts them down.
+/// <see cref="DelegateAsync"/> and <see cref="FollowUpAsync"/> run all their items concurrently and return when
+/// every item has replied (or failed), so one tool call is one parallel stage and successive calls are serial.
+/// </summary>
+/// <remarks>
+/// <para>Every sub-agent is an A2A agent behind MAF's <see cref="AIAgent"/> client, with one
+/// <see cref="AgentSession"/> (an A2A <c>contextId</c>) for its whole life: a local <c>worker</c> process started
+/// by the <see cref="ISubAgentLauncher"/>, or an external agent from <c>TapeAgent:RemoteAgents</c> when the brief
+/// names one. A turn's text is the rendered brief or follow-up; streamed updates are classified by
+/// <see cref="SubAgentUpdate.Classify"/> into progress (logged, never returned), reply content, and the final status.</para>
+/// <para>A sub-agent stays alive after replying, keeping its own context, so a follow-up continues where it left
+/// off; it counts against <see cref="SubAgentPoolOptions.MaxLive"/> until it is closed. When a new stage needs
+/// room, the least recently used <em>idle</em> sub-agents are closed automatically and reported in
+/// <see cref="SubAgentStageResult.Evicted"/>: models routinely forget <c>subagent_close</c>, and a stage failing
+/// on bookkeeping helps nobody. Only working sub-agents can make a stage fail on the limit.</para>
+/// <para>A sub-agent that sends no update within <see cref="SubAgentPoolOptions.IdleTimeout"/>, can't be reached, or
+/// ends a turn without replying is killed and reported as <see cref="SubAgentStates.Failed"/>, without failing the
+/// rest of the stage. A turn the agent itself reports as failed is an <c>error</c> reply, and the sub-agent stays
+/// available for a follow-up. Cancelling the orchestrator's turn kills the sub-agents working for it.</para>
+/// <para>A local sub-agent's id is <c>sa&lt;n&gt;</c> for its tape <c>&lt;parent&gt;__sub__&lt;n&gt;</c>. Tapes that
+/// already exist are skipped, so on a resumed session new ids never collide with ids the orchestrator's tape
+/// mentions from earlier runs (those sub-agents are gone). External agents take ids from the same sequence.</para>
+/// </remarks>
+internal sealed class SubAgentPool : IAsyncDisposable
+{
+    /// <summary>Separator between the orchestrator's tape name and a sub-agent's suffix (<c>main__sub__3</c>).</summary>
+    public const string SubTapeSeparator = "__sub__";
+
+    private readonly ISubAgentLauncher _launcher;
+    private readonly IRemoteAgentConnector? _remote;
+    private readonly ITapeStore _store;
+    private readonly Func<string> _parentTapeName;
+    private readonly SubAgentPoolOptions _options;
+    private readonly Action<string> _log;
+    private readonly List<Handle> _handles = [];
+    private readonly HashSet<string> _allocatedTapes = new(StringComparer.Ordinal);
+    private readonly Lock _lock = new();
+    private long _useClock;
+
+    public SubAgentPool(
+        ISubAgentLauncher launcher, ITapeStore store, Func<string> parentTapeName, SubAgentPoolOptions options, Action<string>? log = null,
+        IRemoteAgentConnector? remote = null)
+    {
+        ArgumentNullException.ThrowIfNull(launcher);
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(parentTapeName);
+        ArgumentNullException.ThrowIfNull(options);
+        _launcher = launcher;
+        _remote = remote;
+        _store = store;
+        _parentTapeName = parentTapeName;
+        _options = options with { MaxLive = Math.Max(1, options.MaxLive), ReplyMaxChars = Math.Max(200, options.ReplyMaxChars) };
+        _log = log ?? (_ => { });
+    }
+
+    public SubAgentPoolOptions Options => _options;
+
+    /// <summary>The external agents a brief may name.</summary>
+    public IReadOnlyList<RemoteAgentInfo> RemoteAgents => _remote?.Agents ?? [];
+
+    public IReadOnlyList<SubAgentInfo> List()
+    {
+        lock (_lock)
+        {
+            return [.. _handles.Select(h => new SubAgentInfo(h.Id, h.Name, h.State, h.Turns, h.Tape, h.Remote))];
+        }
+    }
+
+    /// <summary>Starts one sub-agent per brief, all in parallel, and returns each one's first reply.</summary>
+    public async Task<SubAgentStageResult> DelegateAsync(IReadOnlyList<SubAgentBrief> briefs, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(briefs);
+        if (briefs.Count == 0)
+        {
+            throw new ArgumentException("'tasks' must contain at least one task.");
+        }
+
+        foreach (var brief in briefs)
+        {
+            brief.Validate();
+            if (brief.Agent.Trim().Length > 0 && FindRemote(brief.Agent) is null)
+            {
+                throw new ArgumentException(
+                    $"Task '{brief.Name}': no external agent '{brief.Agent}'. " +
+                    (RemoteAgents.Count == 0
+                        ? "None are configured; leave 'agent' out to use a local sub-agent."
+                        : $"Configured: {string.Join(", ", RemoteAgents.Select(a => a.Name))}; or leave 'agent' out for a local sub-agent."));
+            }
+        }
+
+        var started = new List<(Handle Handle, SubAgentBrief Brief)>(briefs.Count);
+        List<Handle> evicted;
+        lock (_lock)
+        {
+            var working = _handles.Count(h => h.State == SubAgentStates.Working);
+            if (working + briefs.Count > _options.MaxLive)
+            {
+                throw new ArgumentException(
+                    $"Cannot start {briefs.Count} sub-agent(s): {working} are still working and the limit is {_options.MaxLive}. " +
+                    "Delegate fewer tasks at once.");
+            }
+
+            var live = _handles.Count(h => h.IsLive);
+            evicted = [.. _handles
+                .Where(h => h.State == SubAgentStates.Idle)
+                .OrderBy(h => h.LastUsed)
+                .Take(Math.Max(0, live + briefs.Count - _options.MaxLive))];
+            foreach (var handle in evicted)
+            {
+                handle.State = SubAgentStates.Closed; // reserved now, shut down below
+            }
+
+            foreach (var brief in briefs)
+            {
+                var (tape, number) = AllocateTape();
+                var id = "sa" + number.ToString(CultureInfo.InvariantCulture);
+                var name = string.IsNullOrWhiteSpace(brief.Name) ? id : brief.Name.Trim();
+                var remote = FindRemote(brief.Agent)?.Name ?? "";
+                var handle = new Handle(id, name, remote.Length == 0 ? tape : "", remote) { LastUsed = ++_useClock };
+                _handles.Add(handle);
+                started.Add((handle, brief with { Name = name }));
+            }
+        }
+
+        foreach (var handle in evicted)
+        {
+            await ShutdownAsync(handle, "to make room").ConfigureAwait(false);
+        }
+
+        var replies = await Task.WhenAll(started.Select(s => StartAndRunAsync(s.Handle, s.Brief, cancellationToken))).ConfigureAwait(false);
+        return new SubAgentStageResult(replies, [.. evicted.Select(h => h.Id)]);
+    }
+
+    /// <summary>Sends each follow-up to its (idle) sub-agent, all in parallel, and returns the replies.</summary>
+    public async Task<IReadOnlyList<SubAgentReply>> FollowUpAsync(
+        IReadOnlyList<(string Id, string Message)> requests, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+        if (requests.Count == 0)
+        {
+            throw new ArgumentException("'requests' must contain at least one follow-up.");
+        }
+
+        var targets = new List<(Handle Handle, string Message)>(requests.Count);
+        lock (_lock)
+        {
+            foreach (var (id, message) in requests)
+            {
+                if (string.IsNullOrWhiteSpace(message))
+                {
+                    throw new ArgumentException($"The follow-up for '{id}' is empty.");
+                }
+
+                var handle = Find(id);
+                if (handle.State != SubAgentStates.Idle)
+                {
+                    throw new ArgumentException(
+                        $"Sub-agent '{handle.Id}' is {handle.State}; only idle sub-agents take follow-ups. Delegate a new task instead, " +
+                        "with everything it needs (including the earlier result) in its context.");
+                }
+
+                if (targets.Any(t => t.Handle == handle))
+                {
+                    throw new ArgumentException($"Sub-agent '{handle.Id}' appears twice; send it one follow-up at a time.");
+                }
+
+                targets.Add((handle, message));
+            }
+
+            foreach (var (handle, _) in targets)
+            {
+                handle.State = SubAgentStates.Working;
+                handle.LastUsed = ++_useClock;
+            }
+        }
+
+        var replies = await Task.WhenAll(targets.Select(t =>
+                RunTurnAsync(t.Handle, SubAgentBrief.RenderFollowUp(t.Message, _options.ReplyMaxChars), cancellationToken)))
+            .ConfigureAwait(false);
+        return replies;
+    }
+
+    /// <summary>Shuts down the given sub-agents (all live ones when <paramref name="ids"/> is empty); returns the ids closed.</summary>
+    public async Task<IReadOnlyList<string>> CloseAsync(IReadOnlyList<string> ids)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        List<Handle> targets;
+        lock (_lock)
+        {
+            targets = ids.Count == 0 ? [.. _handles.Where(h => h.IsLive)] : [.. ids.Distinct(StringComparer.OrdinalIgnoreCase).Select(Find)];
+            if (targets.FirstOrDefault(h => h.State == SubAgentStates.Working) is { } busy)
+            {
+                throw new ArgumentException($"Sub-agent '{busy.Id}' is still working.");
+            }
+
+            targets = [.. targets.Where(h => h.IsLive)];
+            foreach (var handle in targets)
+            {
+                handle.State = SubAgentStates.Closed;
+            }
+        }
+
+        foreach (var handle in targets)
+        {
+            await ShutdownAsync(handle).ConfigureAwait(false);
+        }
+
+        return [.. targets.Select(h => h.Id)];
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        List<Handle> live;
+        List<Handle> failed;
+        lock (_lock)
+        {
+            live = [.. _handles.Where(h => h.IsLive)];
+            failed = [.. _handles.Where(h => h.State == SubAgentStates.Failed)];
+            foreach (var handle in live)
+            {
+                handle.State = SubAgentStates.Closed;
+            }
+        }
+
+        await Task.WhenAll(live.Select(h => ShutdownAsync(h))).ConfigureAwait(false);
+        await Task.WhenAll(failed.Select(h => ReleaseAsync(h).AsTask())).ConfigureAwait(false); // killed already; free handles and clients
+    }
+
+    private async Task<SubAgentReply> StartAndRunAsync(Handle handle, SubAgentBrief brief, CancellationToken cancellationToken)
+    {
+        try
+        {
+            handle.Connection = handle.Remote.Length == 0
+                ? await _launcher.LaunchAsync(handle.Tape, cancellationToken).ConfigureAwait(false)
+                : await _remote!.ConnectAsync(handle.Remote, cancellationToken).ConfigureAwait(false);
+            handle.Session = await handle.Connection.Agent.CreateSessionAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            Fail(handle, "cancelled");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Anything can go wrong reaching a process or a remote agent; it fails this item, not the stage.
+            return Fail(handle, $"The sub-agent could not be started: {ex.Message}");
+        }
+
+        _log(handle.Remote.Length == 0
+            ? $"{handle.Id} '{handle.Name}' started{(handle.Connection.ProcessId is { } pid ? $" (pid {pid})" : "")} · tape {handle.Tape}"
+            : $"{handle.Id} '{handle.Name}' connected · external agent {handle.Remote}");
+        return await RunTurnAsync(handle, brief.Render(_options.ReplyMaxChars), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<SubAgentReply> RunTurnAsync(Handle handle, string message, CancellationToken cancellationToken)
+    {
+        var connection = handle.Connection!;
+        handle.State = SubAgentStates.Working;
+        var clock = Stopwatch.StartNew();
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        idle.CancelAfter(_options.IdleTimeout);
+        var content = new StringBuilder();
+        SubAgentUpdate? final = null;
+        try
+        {
+            await foreach (var update in connection.Agent.RunStreamingAsync(message, handle.Session, cancellationToken: idle.Token)
+                .WithCancellation(idle.Token).ConfigureAwait(false))
+            {
+                idle.CancelAfter(_options.IdleTimeout); // every update restarts the inactivity clock
+                var classified = SubAgentUpdate.Classify(update);
+                switch (classified.Kind)
+                {
+                    case SubAgentUpdateKind.Progress when classified.Text.Trim().Length > 0:
+                        _log($"{handle.Id} '{handle.Name}' {classified.Text.Trim()}");
+                        break;
+                    case SubAgentUpdateKind.Content:
+                        content.Append(classified.Text);
+                        break;
+                    case SubAgentUpdateKind.Final:
+                        final = classified;
+                        break;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            Fail(handle, "cancelled");
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return Fail(
+                handle,
+                $"The sub-agent sent nothing for {_options.IdleTimeout.TotalSeconds:0} seconds and was terminated after {Elapsed(clock)}.");
+        }
+        catch (Exception ex)
+        {
+            // Transport, protocol and remote errors all fail this one sub-agent, not the orchestrator's turn.
+            return Fail(handle, $"Lost the connection to the sub-agent: {ex.Message} ({connection.Diagnostics}).");
+        }
+
+        if (final is null && content.Length == 0)
+        {
+            return Fail(handle, $"The sub-agent ended its turn without replying ({connection.Diagnostics}).");
+        }
+
+        var status = final?.Status ?? SubAgentStatuses.Ok;
+        var output = (content.Length > 0 ? content.ToString() : final!.Value.Text).Trim();
+        var truncated = final?.Truncated == true;
+        if (output.Length > _options.ReplyMaxChars)
+        {
+            output = output[.._options.ReplyMaxChars]; // backstop: a RedStar worker enforces this too, external agents don't
+            truncated = true;
+        }
+
+        handle.Turns++;
+        handle.State = SubAgentStates.Idle;
+        _log($"{handle.Id} '{handle.Name}' replied in {Elapsed(clock)} · {status} · {output.Length} chars{(truncated ? " (truncated)" : "")}");
+        return Reply(handle, status, output, truncated);
+    }
+
+    private SubAgentReply Fail(Handle handle, string reason)
+    {
+        handle.State = SubAgentStates.Failed;
+        handle.Connection?.Kill();
+        _log($"{handle.Id} '{handle.Name}' failed · {reason}");
+        return Reply(handle, SubAgentStatuses.Error, reason);
+    }
+
+    private async Task ShutdownAsync(Handle handle, string? why = null)
+    {
+        handle.State = SubAgentStates.Closed;
+        if (handle.Connection is null)
+        {
+            return;
+        }
+
+        await ReleaseAsync(handle).ConfigureAwait(false);
+        _log($"{handle.Id} '{handle.Name}' closed{(why is null ? "" : " " + why)}");
+    }
+
+    private static ValueTask ReleaseAsync(Handle handle) =>
+        handle.Connection is { } connection && Interlocked.Exchange(ref handle.Released, 1) == 0 ? connection.DisposeAsync() : ValueTask.CompletedTask;
+
+    private RemoteAgentInfo? FindRemote(string name) =>
+        name.Trim().Length == 0 ? null : RemoteAgents.FirstOrDefault(a => string.Equals(a.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private static string Elapsed(Stopwatch clock) =>
+        clock.Elapsed.TotalSeconds < 60
+            ? clock.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + "s"
+            : clock.Elapsed.ToString(@"m\:ss", CultureInfo.InvariantCulture);
+
+    private static SubAgentReply Reply(Handle handle, string status, string output, bool truncated = false) =>
+        new(handle.Id, handle.Name, status, output, truncated);
+
+    private Handle Find(string id) =>
+        _handles.FirstOrDefault(h => string.Equals(h.Id, id?.Trim(), StringComparison.OrdinalIgnoreCase))
+        ?? throw new ArgumentException(
+            $"No sub-agent '{id}' in this run (sub-agents do not survive a restart). " +
+            $"Known: {(_handles.Count == 0 ? "none" : string.Join(", ", _handles.Select(h => $"{h.Id} ({h.State})")))}.");
+
+    /// <summary>
+    /// The first free <c>&lt;parent&gt;__sub__&lt;n&gt;</c>: never one in the store, never one already handed out, and
+    /// never an <c>n</c> whose id <c>sa&lt;n&gt;</c> this run already uses (after <c>,fork</c> the parent name changes).
+    /// </summary>
+    private (string Tape, int Number) AllocateTape()
+    {
+        var parent = _parentTapeName();
+        var existing = _store.ListTapes().ToHashSet(StringComparer.Ordinal);
+        var usedIds = _handles.Select(h => h.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        for (var n = 1; ; n++)
+        {
+            var name = parent + SubTapeSeparator + n.ToString(CultureInfo.InvariantCulture);
+            if (!existing.Contains(name) && !usedIds.Contains("sa" + n.ToString(CultureInfo.InvariantCulture)) && _allocatedTapes.Add(name))
+            {
+                TapeNames.Validate(name);
+                return (name, n);
+            }
+        }
+    }
+
+    private sealed class Handle(string id, string name, string tape, string remote)
+    {
+        public string Id { get; } = id;
+
+        public string Name { get; } = name;
+
+        /// <summary>A local sub-agent's tape; empty for an external agent.</summary>
+        public string Tape { get; } = tape;
+
+        /// <summary>The external agent's configured name; empty for a local sub-agent.</summary>
+        public string Remote { get; } = remote;
+
+        public ISubAgentConnection? Connection { get; set; }
+
+        /// <summary>1 once <see cref="Connection"/> has been disposed (closing and pool disposal can both reach it).</summary>
+        public int Released;
+
+        public AgentSession? Session { get; set; }
+
+        public string State { get; set; } = SubAgentStates.Working;
+
+        public int Turns { get; set; }
+
+        /// <summary>A logical clock: higher = used more recently. Picks which idle sub-agents to close first.</summary>
+        public long LastUsed { get; set; }
+
+        public bool IsLive => State is SubAgentStates.Working or SubAgentStates.Idle;
+    }
+}

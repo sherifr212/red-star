@@ -1,0 +1,259 @@
+using System.Diagnostics;
+using System.Net.Http.Headers;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+
+using A2A;
+
+using Microsoft.Agents.AI;
+using Microsoft.Agents.AI.A2A;
+
+namespace RedStar.Agent.Orchestration;
+
+/// <summary>A connected sub-agent: the A2A client for it plus lifetime control.</summary>
+internal interface ISubAgentConnection : IAsyncDisposable
+{
+    /// <summary>MAF's A2A client for the sub-agent.</summary>
+    AIAgent Agent { get; }
+
+    /// <summary>The OS process id, when the sub-agent is a local process (for markers only).</summary>
+    int? ProcessId { get; }
+
+    /// <summary>What to tell the user when the sub-agent fails: exit code and last stderr lines, or its URL.</summary>
+    string Diagnostics { get; }
+
+    /// <summary>Terminates a local sub-agent at once (timeout, cancellation); nothing for an external agent.</summary>
+    void Kill();
+}
+
+/// <summary>Starts local sub-agents. Production starts child processes; tests host workers in memory.</summary>
+internal interface ISubAgentLauncher
+{
+    /// <summary>Starts a sub-agent that records to <paramref name="tapeName"/> and connects to it.</summary>
+    Task<ISubAgentConnection> LaunchAsync(string tapeName, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Starts each sub-agent as a child process of this same executable, running the hidden <c>worker</c> command
+/// (<c>redstar-agent worker --agent &lt;provider&gt; --model &lt;model&gt;</c>), and connects to the A2A endpoint it
+/// announces on stdout.
+/// </summary>
+/// <remarks>
+/// <para>The child reads the same <c>appsettings*.json</c> and inherits the environment, so it uses the same
+/// provider settings and the same <c>TapeAgent:*</c> settings (tape directory, <c>Ephemeral</c>, ...). It gets
+/// the orchestrator's <em>resolved</em> provider and model as flags, so it can't land on a different model when the
+/// orchestrator's came from a default. Its tape name goes in as <c>TapeAgent__Session</c>, the ordinary config
+/// key, so every sub-agent records to its own tape and "one process per tape" still holds. A fresh random token in
+/// <see cref="SubAgentA2A.TokenEnvironmentVariable"/> guards its endpoint.</para>
+/// <para>Stdin carries nothing but the child's lifetime: the child exits when it closes, so it can't outlive an
+/// orchestrator that dies, and <see cref="IAsyncDisposable.DisposeAsync"/> closes it for a clean shutdown. The
+/// child ignores Ctrl+C; the orchestrator kills it when a turn is cancelled.</para>
+/// <para>Each child gets its own <see cref="HttpClient"/> (not the factory's): it carries that child's token, has no
+/// overall timeout (the pool's idle timeout bounds a turn) and bypasses any proxy, since the endpoint is
+/// loopback.</para>
+/// </remarks>
+internal sealed class ProcessSubAgentLauncher(string provider, string model) : ISubAgentLauncher
+{
+    public const string WorkerCommandName = "worker";
+
+    /// <summary>How long a child may take to start listening (building the provider may list models first).</summary>
+    public static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(90);
+
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+    public async Task<ISubAgentConnection> LaunchAsync(string tapeName, CancellationToken cancellationToken)
+    {
+        var processPath = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate this executable to start a sub-agent.");
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var startInfo = BuildStartInfo(processPath, Assembly.GetEntryAssembly()?.Location, provider, model, tapeName, token);
+        var process = Process.Start(startInfo) ?? throw new InvalidOperationException("The sub-agent process did not start.");
+        var child = new ChildProcess(process);
+        try
+        {
+            var endpoint = await child.ReadEndpointAsync(cancellationToken).ConfigureAwait(false);
+            var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false })
+            {
+                Timeout = Timeout.InfiniteTimeSpan,
+            };
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            child.Http = http;
+#pragma warning disable MAAI001 // experimental in MAF 1.29; plain http is right for a loopback child we started
+            var agentOptions = new A2AAgentOptions { Name = tapeName, AllowAgentCardHostsInsecureHttp = true };
+#pragma warning restore MAAI001
+            child.Agent = await new A2ACardResolver(endpoint, http).GetAIAgentAsync(
+                [endpoint.Authority],
+                agentOptions,
+                http,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            return child;
+        }
+        catch
+        {
+            child.Kill();
+            await child.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    internal static ProcessStartInfo BuildStartInfo(
+        string processPath, string? entryAssemblyPath, string provider, string model, string tapeName, string token)
+    {
+        var startInfo = new ProcessStartInfo(processPath)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = Utf8NoBom,
+            StandardOutputEncoding = Utf8NoBom,
+            StandardErrorEncoding = Utf8NoBom,
+            WorkingDirectory = Environment.CurrentDirectory,
+        };
+
+        // Hosted by the dotnet muxer (`dotnet RedStar.Agent.dll`): the app's dll is the first argument.
+        if (string.Equals(Path.GetFileNameWithoutExtension(processPath), "dotnet", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrEmpty(entryAssemblyPath))
+            {
+                throw new InvalidOperationException("Running under 'dotnet' but the entry assembly's path is unknown.");
+            }
+
+            startInfo.ArgumentList.Add(entryAssemblyPath);
+        }
+
+        startInfo.ArgumentList.Add(WorkerCommandName);
+        startInfo.ArgumentList.Add("--agent");
+        startInfo.ArgumentList.Add(provider);
+        if (!string.IsNullOrWhiteSpace(model))
+        {
+            startInfo.ArgumentList.Add("--model");
+            startInfo.ArgumentList.Add(model);
+        }
+
+        startInfo.Environment["TapeAgent__Session"] = tapeName;
+        startInfo.Environment[SubAgentA2A.TokenEnvironmentVariable] = token;
+        return startInfo;
+    }
+
+    private sealed class ChildProcess : ISubAgentConnection
+    {
+        private const int DiagnosticLines = 20;
+
+        private readonly Process _process;
+        private readonly Queue<string> _stderr = new();
+
+        public ChildProcess(Process process)
+        {
+            _process = process;
+            process.ErrorDataReceived += (_, e) =>
+            {
+                if (e.Data is null)
+                {
+                    return;
+                }
+
+                lock (_stderr)
+                {
+                    _stderr.Enqueue(e.Data);
+                    while (_stderr.Count > DiagnosticLines)
+                    {
+                        _stderr.Dequeue();
+                    }
+                }
+            };
+            process.BeginErrorReadLine(); // always drained, so a chatty child can never block on a full stderr pipe
+        }
+
+        public AIAgent Agent { get; set; } = null!;
+
+        public HttpClient? Http { get; set; }
+
+        public int? ProcessId => _process.Id;
+
+        public string Diagnostics
+        {
+            get
+            {
+                lock (_stderr)
+                {
+                    var exit = _process.HasExited ? $"exit code {_process.ExitCode}" : "still running";
+                    return _stderr.Count == 0 ? exit : $"{exit}; stderr: {string.Join(" | ", _stderr)}";
+                }
+            }
+        }
+
+        /// <summary>Reads stdout up to the endpoint announcement, then keeps draining it in the background.</summary>
+        public async Task<Uri> ReadEndpointAsync(CancellationToken cancellationToken)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(StartupTimeout);
+            try
+            {
+                while (await _process.StandardOutput.ReadLineAsync(timeout.Token).ConfigureAwait(false) is { } line)
+                {
+                    if (line.StartsWith(SubAgentA2A.EndpointAnnouncement, StringComparison.Ordinal)
+                        && Uri.TryCreate(line[SubAgentA2A.EndpointAnnouncement.Length..].Trim(), UriKind.Absolute, out var endpoint))
+                    {
+                        _ = _process.StandardOutput.ReadToEndAsync(CancellationToken.None); // never let stdout fill up
+                        return endpoint;
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new InvalidOperationException($"The sub-agent did not start listening within {StartupTimeout.TotalSeconds:0}s ({Diagnostics}).");
+            }
+
+            try
+            {
+                await _process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(2), CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+            }
+
+            throw new InvalidOperationException($"The sub-agent exited before it was ready ({Diagnostics}).");
+        }
+
+        public void Kill()
+        {
+            try
+            {
+                if (!_process.HasExited)
+                {
+                    _process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // Already gone.
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                _process.StandardInput.Close(); // EOF: the worker stops its endpoint and exits on its own
+            }
+            catch (IOException)
+            {
+            }
+
+            try
+            {
+                await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                Kill();
+            }
+
+            Http?.Dispose();
+            _process.Dispose();
+        }
+    }
+}

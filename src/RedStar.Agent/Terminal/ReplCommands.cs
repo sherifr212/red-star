@@ -1,4 +1,5 @@
 using RedStar.Agent.Context;
+using RedStar.Agent.Orchestration;
 using RedStar.Agent.Runtime;
 using RedStar.Agent.Tapes;
 
@@ -10,7 +11,7 @@ namespace RedStar.Agent.Terminal;
 /// Comma-prefixed commands typed at the interactive prompt. They act on the tape directly, without a model call
 /// (except <c>,compact</c>, which asks the model for the summary).
 /// </summary>
-internal sealed class ReplCommands(TapeSession session, TapeAgentRunner runner)
+internal sealed class ReplCommands(TapeSession session, TapeAgentRunner runner, SubAgentPool? pool = null)
 {
     public const string Prefix = ",";
 
@@ -27,6 +28,7 @@ internal sealed class ReplCommands(TapeSession session, TapeAgentRunner runner)
         ,fork [entry-id]            continue on a fork of this tape (default: from its tail)
         ,merge                      merge the current fork's new entries back into its parent, and return to it
         ,tapes                      list session tapes
+        ,agents                     list this session's sub-agents (orchestrator mode)
         ,quit                       exit
         """;
 
@@ -144,6 +146,32 @@ internal sealed class ReplCommands(TapeSession session, TapeAgentRunner runner)
                 foreach (var name in session.Store.ListTapes())
                 {
                     err.MarkupLine(name == tape.Name ? $"[bold]* {Markup.Escape(name)}[/]" : $"  {Markup.Escape(name)}");
+                }
+
+                break;
+
+            case "agents":
+                if (pool is null)
+                {
+                    err.MarkupLine("[grey]Not in orchestrator mode (TapeAgent:Orchestrate is off): there are no sub-agents.[/]");
+                    break;
+                }
+
+                foreach (var agent in pool.List())
+                {
+                    err.MarkupLine(
+                        $"[magenta]{Markup.Escape(agent.Id)}[/] {Markup.Escape(agent.Name)} · {agent.State} · {agent.Turns} turn(s) · " +
+                        (agent.Agent.Length > 0 ? $"external agent {Markup.Escape(agent.Agent)}" : $"tape {Markup.Escape(agent.Tape)}"));
+                }
+
+                if (pool.List().Count == 0)
+                {
+                    err.MarkupLine("[grey]No sub-agents yet.[/]");
+                }
+
+                if (pool.RemoteAgents.Count > 0)
+                {
+                    err.MarkupLine($"[grey]External A2A agents: {Markup.Escape(string.Join(", ", pool.RemoteAgents.Select(a => a.Name)))}[/]");
                 }
 
                 break;

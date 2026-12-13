@@ -1,4 +1,5 @@
 using RedStar.Agent.Configuration;
+using RedStar.Agent.Orchestration;
 using RedStar.Agent.Runtime;
 using RedStar.Agent.Tapes;
 using RedStar.Agent.Terminal;
@@ -9,7 +10,11 @@ using Spectre.Console.Cli;
 
 namespace RedStar.Agent.Commands;
 
-/// <summary>The (only) command: one-shot with <c>-p</c>, otherwise an interactive session on the session's tape.</summary>
+/// <summary>
+/// The main command: one-shot with <c>-p</c>, otherwise an interactive session on the session's tape. With
+/// <c>TapeAgent:Orchestrate</c> on (the default) the agent is an orchestrator that delegates to sub-agent processes
+/// (<see cref="WorkerCommand"/>); every live sub-agent is shut down when this command ends.
+/// </summary>
 internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : AsyncCommand<AgentSettings>
 {
     protected override async Task<int> ExecuteAsync(CommandContext context, AgentSettings settings, CancellationToken cancellationToken)
@@ -40,8 +45,8 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
             return 1;
         }
 
-        var tools = new TapeTools(session, tapeOptions.AllowCrossSessionQuery);
-        var instructions = AgentInstructions.Build(tapeOptions.SystemPrompt, tapeOptions.AllowCrossSessionQuery);
+        var role = tapeOptions.Orchestrate ? AgentRole.Orchestrator : AgentRole.Solo;
+        var instructions = AgentInstructions.Build(tapeOptions.SystemPrompt, tapeOptions.AllowCrossSessionQuery, role);
 
         ProviderAgent provider;
         try
@@ -57,6 +62,32 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
             return 1;
         }
 
+        RemoteAgentConnector? remoteAgents;
+        try
+        {
+            remoteAgents = role == AgentRole.Orchestrator && tapeOptions.RemoteAgents.Count > 0 ? new RemoteAgentConnector(tapeOptions.RemoteAgents) : null;
+        }
+        catch (ArgumentException ex)
+        {
+            err.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
+            return 1;
+        }
+
+        using var remoteAgentsLifetime = remoteAgents;
+
+        // Sub-agents run on the orchestrator's resolved provider and model, so they can't drift to another default.
+        await using var pool = role == AgentRole.Orchestrator
+            ? new SubAgentPool(
+                new ProcessSubAgentLauncher(provider.Provider, provider.Model),
+                store,
+                () => session.Current.Name,
+                new SubAgentPoolOptions(
+                    tapeOptions.MaxSubAgents, tapeOptions.SubAgentReplyMaxChars, TimeSpan.FromSeconds(Math.Max(10, tapeOptions.SubAgentIdleTimeoutSeconds))),
+                ConsoleRunObserver.SubAgentLog,
+                remoteAgents)
+            : null;
+
+        var tools = new TapeTools(session, tapeOptions.AllowCrossSessionQuery, pool is null ? null : new SubAgentTools(pool));
         var runner = new TapeAgentRunner(provider.Agent, session, tools, tapeOptions);
         var observer = new ConsoleRunObserver(showReasoning: tapeOptions.ShowReasoning);
 
@@ -67,14 +98,14 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
             return await RunTurnAsync(runner, settings.Prompt, observer, cancellationToken).ConfigureAwait(false) ? 0 : 1;
         }
 
-        return await RunInteractiveAsync(runner, session, observer, cancellationToken).ConfigureAwait(false);
+        return await RunInteractiveAsync(runner, session, pool, observer, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<int> RunInteractiveAsync(
-        TapeAgentRunner runner, TapeSession session, ConsoleRunObserver observer, CancellationToken cancellationToken)
+        TapeAgentRunner runner, TapeSession session, SubAgentPool? pool, ConsoleRunObserver observer, CancellationToken cancellationToken)
     {
         var err = ConsoleRunObserver.Error;
-        var commands = new ReplCommands(session, runner);
+        var commands = new ReplCommands(session, runner, pool);
         err.MarkupLine("[grey]Type a message, or ,help for tape commands. Ctrl+C stops a running turn; ,quit exits.[/]");
 
         while (!cancellationToken.IsCancellationRequested)
@@ -167,6 +198,11 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
         err.MarkupLine(
             $"[grey]tape[/] {Markup.Escape(session.Current.Name)} [grey]in[/] {Markup.Escape(where)} " +
             $"[grey]· budget ~{tape.ContextBudgetTokens} tokens · auto-handoff {(tape.AutoHandoff ? "on" : "off")} · max {tape.MaxStepsPerRun} steps[/]");
+        err.MarkupLine(
+            tape.Orchestrate
+                ? $"[grey]orchestrator: delegates over A2A to up to {tape.MaxSubAgents} sub-agents · replies capped at {tape.SubAgentReplyMaxChars} chars" +
+                  (tape.RemoteAgents.Count > 0 ? $" · external agents: {Markup.Escape(string.Join(", ", tape.RemoteAgents.Select(a => a.Name)))}" : "") + "[/]"
+                : "[grey]solo agent (TapeAgent:Orchestrate is off)[/]");
         if (provider.ModelNote is { Length: > 0 } note)
         {
             err.MarkupLine($"[grey]{Markup.Escape(note)}[/]");

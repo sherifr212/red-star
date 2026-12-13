@@ -12,7 +12,8 @@ here are the executable form of that guide's invariants.
 - It's part of both `src/RedStar.slnx` and the agent-only `src/RedStar.Agent.slnx`, where it sits in the
   `Agent` folder right after `RedStar.Agent`.
 - Everything runs in memory: `InMemoryTapeStore`, scripted chat clients, and in-memory configuration. No file
-  system, except the read-only check of the tracked config files described below. No network.
+  system, except the read-only check of the tracked config files described below. No network: A2A endpoints run on
+  ASP.NET's in-memory test server (`Microsoft.AspNetCore.TestHost`), never a socket.
 
 ## What's covered
 
@@ -22,6 +23,9 @@ here are the executable form of that guide's invariants.
 | `ViewAssemblerTests` | View rules: starting after the last anchor with the inherited-state note, the `Everything` origin, `context=false`, dropping a result orphaned by a mid-step handoff, call/result pairing with correction notes deferred, the leading user turn |
 | `TapeAgentRunnerTests` | The loop: plain answers, tool calls recorded as call/result pairs and replayed, a `tape_handoff` mid-run changing the next step's view, the step limit, auto-compaction without deleting history, and `ParseCompaction`'s tolerance of fenced/raw summaries |
 | `AgentOptionsFactoryTests` | Provider precedence (`--agent` > `TapeAgent:DefaultProvider` > GoogleAI), case-insensitive matching, unsupported values naming their source, `--model` landing on the chosen provider, config-only settings, and that the **tracked** `appsettings.json` and `appsettings.local.sample.json` parse and list every supported provider |
+| `SubAgentWorkerTests` | The child side: a reply carries only the final answer (reasoning and tool traffic stay on the sub-agent's tape), the brief as the whole opening context, progress notes with tool names but never arguments, follow-ups in the same A2A context on the same tape, a second context rejected, condensing and then truncating an over-long reply, the step limit's best-effort reply, model failure as a failed task that leaves the worker serving, the agent card, brief validation, and `SubAgentUpdate.Classify` (raw status text, RedStar metadata or none, `input-required`, plain-message replies) |
+| `SubAgentPoolTests` | The orchestrator side: tasks in one call run in parallel, own `__sub__<n>` tapes and `sa<n>` ids (unique across restarts and forks), closing least-recently-used idle sub-agents at the limit, refusing only when working ones fill it, `subagent_close`, progress keeping a slow sub-agent alive, silence/crash/cancellation killing one and reporting it failed, a turn the agent reports failed as an error reply that keeps the sub-agent, follow-up routing, the reply-size backstop, dispose closing live and releasing failed ones, external A2A agents (routing by `agent`, no process or tape, follow-ups, `input_required`, unknown names failing up front, the tools describing them, connector config validation), an orchestrator run through `subagent_delegate` seeing only the contracted replies, helpful errors for empty tool arguments, role-specific instructions, and the worker's start info |
+| `ConsoleRunObserverTests` | Redirected stdout getting only the final answer (narration from tool steps held back), terminal output streaming, and the tagged `<result>` rendering of sub-agent replies |
 | `ProviderAgentBuilderTests` | Kilo routing through `ProviderAgentBuilder` against a fake gateway: model listing, rejecting a model that isn't listed, no `Authorization` header without a key, `DefaultProvider` routing |
 
 ## Fakes and patterns
@@ -40,6 +44,18 @@ here are the executable form of that guide's invariants.
   under test gets a fake gateway handler (chained behind `ConditionalAuthHandler` where production does that);
   the others get plain `HttpClient`s that would fail if used. The fake gateway answers `/models` with a model
   list and anything else with a minimal `chat.completion`.
+- **Sub-agents (`Fakes/SubAgentFakes`):** every sub-agent is a real A2A endpoint. `InMemoryA2AConnection` hosts a
+  handler in `SubAgentHost` on the in-memory test server and connects MAF's `A2AAgent` from its agent card, so
+  only the process is faked.
+  - **Real workers.** `InProcessSubAgentLauncher` hosts a real `SubAgentWorker` and `TapeAgentRunner` per
+    sub-agent, each driven by the next `ScriptedChatClient`.
+  - **Scripted turns.** `ScriptedSubAgentLauncher` (and `ScriptedRemoteConnector` for external agents) runs a
+    test script per turn with a `ScriptedTurn`: `ReplyAsync`, `ProgressAsync`, `FailAsync`, `AskAsync`
+    (`input-required`), `TaskName`/`FollowUp` parsed from the prompt. A script that returns without replying is a
+    crash; one that waits on `turn.CancellationToken` hangs until killed. `ScriptedSubAgentLauncher.Echo()`
+    answers with the task name.
+  - **Timing.** No test starts a real process. Keep timing-based tests' margins wide (gaps well under the idle
+    timeout), since a loaded machine stretches delays.
 - **Tape assertions:** read entries back with `session.Current.ReadAsync()` and check `Kind`, `AnchorName`, and
   payload or meta properties. Expect `session/start` as entry 0.
 - Never assert that something was *changed* on a tape. Corrections and repairs are *new* entries.
@@ -52,6 +68,8 @@ here are the executable form of that guide's invariants.
   theories, and add a `ProviderAgentBuilderTests` routing test. The config-file test then fails until the
   provider's section is in both tracked config files, which is intended.
 - A new `TapeAgent:*` key: extend `TapeSection_ComesFromConfig`, and add the key to both tracked config files.
+- A protocol or orchestration change: cover the child side in `SubAgentWorkerTests` and the orchestrator side in
+  `SubAgentPoolTests`, and keep the end-to-end `Orchestrator_DelegatesThroughTheTool_...` test passing.
 
 ## Running
 
