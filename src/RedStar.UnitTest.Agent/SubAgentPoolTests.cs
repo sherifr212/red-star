@@ -484,4 +484,26 @@ public sealed class SubAgentPoolTests
         using var ok = new RemoteAgentConnector([new RemoteAgentOptions { Name = " reviewer ", Url = "https://x", Description = "reviews" }]);
         Assert.Equal(new RemoteAgentInfo("reviewer", "reviews"), Assert.Single(ok.Agents));
     }
+
+    [Theory]
+    [InlineData("http://agents.example.com")]
+    [InlineData("http://192.168.1.20:8080/a2a")]
+    public void RemoteConnector_RejectsPlainHttp_OffLoopback(string url)
+    {
+        // The card request would carry the API key in clear text, so the URL is refused before anything is sent.
+        var ex = Assert.Throws<ArgumentException>(() => new RemoteAgentConnector(
+            [new RemoteAgentOptions { Name = "a", Url = url, ApiKey = "secret" }]));
+        Assert.Contains("https", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("http://localhost:5000")]
+    [InlineData("http://127.0.0.1:5000/a2a")]
+    [InlineData("http://[::1]:5000")]
+    public void RemoteConnector_AllowsPlainHttp_OnLoopback(string url)
+    {
+        using var connector = new RemoteAgentConnector([new RemoteAgentOptions { Name = "local", Url = url }]);
+        Assert.Equal("local", Assert.Single(connector.Agents).Name);
+    }
 }

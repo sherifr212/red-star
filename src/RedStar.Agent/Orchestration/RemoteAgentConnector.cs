@@ -54,6 +54,14 @@ internal sealed class RemoteAgentConnector : IRemoteAgentConnector, IDisposable
                 throw new ArgumentException($"TapeAgent:RemoteAgents: every entry needs a Name and an absolute http(s) Url (got '{name}', '{agent.Url}').");
             }
 
+            // The very first request (the agent card) already carries ApiKey, so plain http is refused here, before
+            // anything is sent, rather than by the card checks, which only run on the card's own addresses.
+            if (url.Scheme == Uri.UriSchemeHttp && !url.IsLoopback)
+            {
+                throw new ArgumentException(
+                    $"TapeAgent:RemoteAgents: '{name}' must use https; plain http is allowed only on loopback (got '{agent.Url}').");
+            }
+
             if (!_options.TryAdd(name, agent))
             {
                 throw new ArgumentException($"TapeAgent:RemoteAgents: the name '{name}' is used twice.");

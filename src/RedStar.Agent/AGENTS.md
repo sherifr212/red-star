@@ -95,9 +95,10 @@ agent from configuration.
 - **External agents.** `TapeAgent:RemoteAgents` lists A2A agents by `Name` and `Url`. A brief whose `agent`
   names one goes to `RemoteAgentConnector` instead of the launcher: no process, no tape, same brief, same reply
   cap (the pool's backstop is the only cap there) and follow-ups.
-  - **Address checks.** Card addresses are checked before anything is sent: only the URL's host, or
-    `AllowedHosts`, may receive requests, and plain http is accepted only on loopback. `ApiKey` goes only into
-    the `Authorization` header.
+  - **Address checks.** A configured `Url` must be `https` unless it is loopback; that is checked at startup,
+    because the very first request (the card) already carries `ApiKey`. Card addresses are checked before
+    anything is sent to them: only the URL's host, or `AllowedHosts`, may receive requests, and plain http only
+    on loopback. `ApiKey` goes only into the `Authorization` header.
   - **HTTP clients.** Each agent and each child gets its own `HttpClient`, not a typed factory client, because
     each carries its own credentials and has no overall timeout.
 - **Progress is liveness, not content.** `SubAgentWorker.ProgressObserver` sends a note per step and per tool
