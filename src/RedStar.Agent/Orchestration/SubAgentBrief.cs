@@ -114,4 +114,26 @@ internal sealed record SubAgentBrief
             CultureInfo.InvariantCulture,
             $"[runtime] Your reply was {actualChars} characters; the limit is {replyMaxChars}. Reply again with only what " +
             $"the orchestrator asked for, in the required format, under {replyMaxChars} characters. Drop explanations first.");
+
+    /// <summary>
+    /// Cuts <paramref name="text"/> to at most <paramref name="maxChars"/> UTF-16 chars without splitting a surrogate
+    /// pair: a cut between the two halves of an emoji or other non-BMP character would leave a lone surrogate, which
+    /// is invalid text and fails or mangles when serialized.
+    /// </summary>
+    public static string Truncate(string text, int maxChars)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (text.Length <= maxChars)
+        {
+            return text;
+        }
+
+        var cut = Math.Max(0, maxChars);
+        if (cut > 0 && char.IsHighSurrogate(text[cut - 1]))
+        {
+            cut--;
+        }
+
+        return text[..cut];
+    }
 }

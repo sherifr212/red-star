@@ -246,6 +246,20 @@ public sealed class SubAgentWorkerTests
         Assert.Contains("output_contract", ex.Message);
     }
 
+    [Theory]
+    [InlineData("abcdef", 4, "abcd")]
+    [InlineData("abc", 10, "abc")]
+    [InlineData("ab\U0001F600cd", 3, "ab")]    // the cut would fall between the emoji's two halves: drop the whole emoji
+    [InlineData("ab\U0001F600cd", 4, "ab\U0001F600")]
+    [InlineData("\U0001F600", 1, "")]
+    public void Truncate_NeverSplitsASurrogatePair(string text, int maxChars, string expected)
+    {
+        var cut = SubAgentBrief.Truncate(text, maxChars);
+
+        Assert.Equal(expected, cut);
+        Assert.False(cut.Length > 0 && char.IsHighSurrogate(cut[^1]));
+    }
+
     [Fact]
     public void Classify_ReadsTaskEvents_AndTreatsAPlainMessageAsTheWholeReply()
     {

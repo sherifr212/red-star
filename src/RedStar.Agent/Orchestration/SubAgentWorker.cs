@@ -166,7 +166,7 @@ internal sealed class SubAgentWorker : IAgentHandler
                 text = condensed;
             }
 
-            return text.Length <= _replyMaxChars ? new(status, text) : new(status, text[.._replyMaxChars], Truncated: true);
+            return text.Length <= _replyMaxChars ? new(status, text) : new(status, SubAgentBrief.Truncate(text, _replyMaxChars), Truncated: true);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

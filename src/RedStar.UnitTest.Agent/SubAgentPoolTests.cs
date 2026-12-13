@@ -347,6 +347,19 @@ public sealed class SubAgentPoolTests
     }
 
     [Fact]
+    public async Task OverLongReply_IsCutWithoutSplittingAnEmoji()
+    {
+        // Chars 299 and 300 are the two halves of one emoji, so a plain cut at 300 would leave a lone surrogate.
+        var launcher = new ScriptedSubAgentLauncher(turn => turn.ReplyAsync(new string('z', 299) + "\U0001F600" + new string('z', 100)));
+        await using var pool = Pool(launcher, replyMaxChars: 300);
+
+        var reply = (await pool.DelegateAsync([Task("emoji")])).Replies[0];
+
+        Assert.Equal(new string('z', 299), reply.Output);
+        Assert.True(reply.Truncated);
+    }
+
+    [Fact]
     public async Task Dispose_ShutsDownEveryLiveSubAgent_AndReleasesFailedOnes()
     {
         var launcher = new ScriptedSubAgentLauncher(turn => turn.Index == 0 ? System.Threading.Tasks.Task.CompletedTask : turn.ReplyAsync("ok"));

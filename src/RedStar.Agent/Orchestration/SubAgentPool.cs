@@ -369,7 +369,7 @@ internal sealed class SubAgentPool : IAsyncDisposable
         var truncated = final?.Truncated == true;
         if (output.Length > _options.ReplyMaxChars)
         {
-            output = output[.._options.ReplyMaxChars]; // backstop: a RedStar worker enforces this too, external agents don't
+            output = SubAgentBrief.Truncate(output, _options.ReplyMaxChars); // backstop: a RedStar worker enforces this too, external agents don't
             truncated = true;
         }
 
