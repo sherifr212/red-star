@@ -501,7 +501,8 @@ public sealed class SubAgentPoolTests
     [Fact]
     public async Task Tools_DescribeTheConfiguredExternalAgents()
     {
-        var remote = new ScriptedRemoteConnector(turn => turn.ReplyAsync("x"), new RemoteAgentInfo("reviewer", "reviews code"));
+        var remote = new ScriptedRemoteConnector(
+            turn => turn.ReplyAsync("x"), new RemoteAgentInfo("reviewer", "reviews code"), new RemoteAgentInfo("translator", ""));
         await using var pool = Pool(ScriptedSubAgentLauncher.Echo(), remote: remote);
         var subAgentTools = new SubAgentTools(pool);
 
@@ -509,6 +510,7 @@ public sealed class SubAgentPoolTests
         var listed = await subAgentTools.InvokeAsync(SubAgentTools.List, new ToolArguments(new Dictionary<string, object?>()), CancellationToken.None);
 
         Assert.Contains("reviewer (reviews code)", delegateTool.Description);
+        Assert.Contains("; translator.", delegateTool.Description); // no configured description: the name alone, no card lookup
         Assert.Contains("\"agent\"", ((AIFunctionDeclaration)delegateTool).JsonSchema.ToString());
         Assert.Contains("\"external_agents\"", listed.Output);
     }

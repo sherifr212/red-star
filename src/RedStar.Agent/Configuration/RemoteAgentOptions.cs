@@ -12,7 +12,11 @@ internal sealed class RemoteAgentOptions
     /// </summary>
     public string Url { get; set; } = "";
 
-    /// <summary>What the agent is good for, shown to the orchestrator model. Empty uses the agent card's description.</summary>
+    /// <summary>
+    /// What the agent is good for, shown to the orchestrator model in the <c>subagent_delegate</c> tool description.
+    /// Empty shows only the name. The card's own description isn't used: the tool list is built at startup, before
+    /// any card is read, and reading every card then would make startup depend on every remote agent being up.
+    /// </summary>
     public string Description { get; set; } = "";
 
     /// <summary>Optional bearer token sent with every request. Never logged or printed.</summary>
