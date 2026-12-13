@@ -18,7 +18,9 @@ here are the executable form of that guide's invariants.
   (orchestrator and `worker` children) with real sockets and tapes on disk, against a scripted model endpoint on
   loopback, so it is deterministic. `Claude` uses the real `claude` CLI. Both read the build from `build/agent/`
   (the test project references `RedStar.Agent`, so building the tests builds it) through an isolated copy without
-  `*.local.json`, and write only under `%TEMP%/redstar-tests`.
+  `*.local.json`, and write only under `%TEMP%/redstar-tests`. `Claude` tests carry `[ClaudeFact]`, which skips
+  them when `claude` is not on PATH or `REDSTAR_CLAUDE_TESTS=0`; `REDSTAR_CLAUDE_TEST_MODEL` picks the model
+  (default `haiku`).
 
 ## What's covered
 
@@ -33,6 +35,7 @@ here are the executable form of that guide's invariants.
 | `ClaudeCodeSubAgentTests` | The built-in Claude Code sub-agent through the real pool, `ClaudeCodeChatClient` and `ChatClientAgent`, with a scripted `claude` (`ScriptedClaudeRunner`, stream-json lines): the reply is the final message, not the narration; tools as progress; one resumed session for follow-ups; a Claude error failing only the turn; a task needing a model and no provider; settings layered over the CLI's with read-only tools by default; finding the CLI on PATH; unique agent names across connectors; the tool description |
 | `ConsoleRunObserverTests` | Redirected stdout getting only the final answer (narration from tool steps held back), terminal output streaming, and the tagged `<result>` rendering of sub-agent replies (which a reply can't break out of) |
 | `SubAgentProcessTests` | Real processes: a pool on real `worker` children (a parallel stage that provably overlaps, a follow-up answered from the worker's kept context, tapes on disk, close ending the processes), cancellation killing a child, a child that can't start reporting its own stderr reason, `redstar-agent -p` running a parallel stage, follow-up, serial stage and close and answering from their results, and the REPL keeping sub-agents alive across user turns until `,quit` |
+| `ClaudeLiveTests` | The real `claude` CLI: the Claude Code sub-agent reading a file with its own tool and answering a follow-up from its kept session; the real `redstar-agent` offering Claude Code out of the box and answering from its result; and a whole orchestration run by Claude's own decisions (through `ClaudeBridge`): a parallel stage of two local workers on the provider and model it named, close, and an answer built from their results. Assertions check only facts a model had to get from the work (a random number in a file, arithmetic), never wording |
 | `CategoryConventionTests` (in `TestCategories.cs`) | Every test class has exactly one known category (see [Test categories](#test-categories)) |
 | `ProviderAgentBuilderTests` | Kilo routing through `ProviderAgentBuilder` against a fake gateway: model listing, rejecting a model that isn't listed, no `Authorization` header without a key, `DefaultProvider` routing |
 
@@ -70,6 +73,12 @@ here are the executable form of that guide's invariants.
     on its own brief, so a correct follow-up proves the worker kept its context. `AgentBuild` copies the built
     executable without `*.local.json`, runs it (`RunAsync`, with stdin lines for the REPL), and checks that child
     pids (from the `(pid N)` markers) have exited.
+  - **Claude (`Claude`).** `ClaudeBridge.Script(model)` is a `FakeModelServer` script that answers every request
+    with one `claude --print` call: no tools of its own, run in an empty temp folder, the request rendered as text
+    on stdin, and the answer one JSON object (`{"call":...}` or `{"say":...}`). It asks for plain JSON rather than
+    using `--json-schema`, which Claude Code implements as a tool and which made Claude try the declared tools as
+    its own and sometimes give up. `ClaudeCli` finds the CLI and the model; `ScriptedClaudeRunner` (in
+    `ClaudeCodeSubAgentTests`) stands in for it in the deterministic tests.
   - **Timing.** Only the `Processes` and `Claude` categories start real processes. Keep timing-based tests' margins wide (gaps well under the idle
     timeout), since a loaded machine stretches delays.
 - **Tape assertions:** read entries back with `session.Current.ReadAsync()` and check `Kind`, `AnchorName`, and
@@ -104,6 +113,7 @@ category or an unknown one, so a new test class must pick one (or add a category
 | `Configuration` | `AgentOptionsFactoryTests`, `ProviderAgentBuilderTests` | `Configuration/`, `ProviderAgentBuilder`, tracked `appsettings*.json` |
 | `Conventions` | `CategoryConventionTests` | this test project's structure |
 | `Processes` | `SubAgentProcessTests` | anything a real run crosses: `Orchestration/`, `Commands/`, `Program.cs`, `Terminal/` output, provider wiring |
+| `Claude` | `ClaudeLiveTests` | `ClaudeCodeAgentConnector`, the Claude Code wiring in `AgentCommand`, and before a release (a real model in the loop) |
 
 A change that crosses areas runs each affected category, for example `Category=Runtime|Category=Orchestration`
 after a change to `TapeAgentRunner` that the workers depend on. The `Tapes`, `Context` and `Runtime` code sits

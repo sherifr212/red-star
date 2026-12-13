@@ -83,7 +83,10 @@ Build output goes to `build/` (CLI) and `build/agent/` (agent), not `bin/`. The 
 because each copies its own `appsettings*.json` next to its executable.
 
 A normal test run has 2 skipped tests: the live LM Studio MCP tests, which only run when
-`REDSTAR_LMSTUDIO_LIVE_KEY` and `REDSTAR_LMSTUDIO_LIVE_MODEL` are set.
+`REDSTAR_LMSTUDIO_LIVE_KEY` and `REDSTAR_LMSTUDIO_LIVE_MODEL` are set. The agent's `Claude` tests (3) use the real
+`claude` CLI and a real Claude model (haiku, or `REDSTAR_CLAUDE_TEST_MODEL`): they run whenever `claude` is on
+PATH, take about 30s and spend a little of the logged-in account's usage, and are skipped when it isn't on PATH or
+`REDSTAR_CLAUDE_TESTS=0`. They need `claude` to be logged in; a failure that says so is not a code problem.
 
 ### Running tests
 

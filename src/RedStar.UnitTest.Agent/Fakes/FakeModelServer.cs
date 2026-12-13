@@ -23,9 +23,15 @@ internal sealed record ModelMessage(string Role, string Text, IReadOnlyList<Mode
 /// <summary>A tool call in a request (from an assistant message) or in a scripted answer.</summary>
 internal sealed record ModelToolCall(string Id, string Name, string Arguments);
 
+/// <summary>A tool the request declares: its name, description and JSON-schema parameters.</summary>
+internal sealed record ModelTool(string Name, string Description, string Parameters);
+
 /// <summary>One chat-completions request as a script sees it.</summary>
 internal sealed record ModelRequest(string Model, IReadOnlyList<ModelMessage> Messages, CancellationToken Aborted)
 {
+    /// <summary>The tools the caller declared for this request.</summary>
+    public IReadOnlyList<ModelTool> Tools { get; init; } = [];
+
     /// <summary>The system/developer instructions, joined.</summary>
     public string Instructions =>
         string.Join("\n", Messages.Where(m => m.Role is "system" or "developer").Select(m => m.Text));
@@ -163,7 +169,12 @@ internal sealed class FakeModelServer : IAsyncDisposable
             messages.Add(new ModelMessage(node["role"]!.GetValue<string>(), TextOf(node["content"]), calls, node["tool_call_id"]?.GetValue<string>()));
         }
 
-        return new ModelRequest(body["model"]?.GetValue<string>() ?? "", messages, aborted);
+        var tools = (body["tools"]?.AsArray() ?? [])
+            .Select(t => t!["function"]!)
+            .Select(f => new ModelTool(
+                f["name"]!.GetValue<string>(), f["description"]?.GetValue<string>() ?? "", f["parameters"]?.ToJsonString() ?? "{}"))
+            .ToList();
+        return new ModelRequest(body["model"]?.GetValue<string>() ?? "", messages, aborted) { Tools = tools };
     }
 
     /// <summary>A message's content: a string, or an array of text parts.</summary>

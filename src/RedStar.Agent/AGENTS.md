@@ -266,7 +266,9 @@ the runner works headless (tests use `NullRunObserver`).
   runs without a process or socket. The `Processes` test category runs the real thing: the built executable as
   orchestrator (`-p` and the REPL) and as `worker` children, A2A over loopback HTTP, and the Kilo provider against
   a scripted OpenAI-compatible endpoint on a real socket. For that, `ProcessSubAgentLauncher` takes an optional
-  executable path and extra child environment; production passes neither and starts its own executable.
+  executable path and extra child environment; production passes neither and starts its own executable. The
+  `Claude` category puts the real `claude` CLI in the loop: Claude Code as a sub-agent, and Claude answering the
+  orchestrator's and workers' model requests behind that same endpoint.
 
 ## Adding a provider
 
