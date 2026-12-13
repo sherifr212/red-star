@@ -122,7 +122,8 @@ agent from configuration.
   are framed (`SubAgentBrief.RenderFollowUp`, by the pool) to answer only what is asked. A turn that hits `MaxStepsPerRun`
   gets one request for a best-effort reply (`RenderStepLimit`), returned with status `step_limit`.
 - **Replies reach the model as tagged text.** `SubAgentTools.Replies` renders `<result id name status>` blocks
-  with the reply verbatim, not JSON, so code and multi-line replies aren't escaped onto one line. The tool result
+  with the reply verbatim, not JSON, so code and multi-line replies aren't escaped onto one line. Only a
+  `<result`/`</result` tag inside a reply is escaped (`&lt;`), so no reply can close its block or forge another. The tool result
   is an error only when every item failed.
 - **Parallel vs serial.** One `subagent_delegate` or `subagent_follow_up` call runs all its items concurrently
   and returns when every one has replied, so successive calls are serial stages.

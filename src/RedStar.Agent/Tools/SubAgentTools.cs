@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 using Microsoft.Extensions.AI;
 
@@ -13,7 +14,7 @@ namespace RedStar.Agent.Tools;
 /// declarations only: <see cref="TapeTools"/> routes calls here, so every delegation, follow-up and reply is
 /// recorded on the orchestrator's tape as an ordinary tool call / tool result pair.
 /// </summary>
-internal sealed class SubAgentTools
+internal sealed partial class SubAgentTools
 {
     public const string Delegate = "subagent_delegate";
     public const string FollowUp = "subagent_follow_up";
@@ -111,13 +112,19 @@ internal sealed class SubAgentTools
     /// inside. Plain text rather than JSON: replies are often code or multi-line text, which JSON would escape into one
     /// long line that costs more tokens and is harder for the model to read.
     /// </summary>
+    /// <remarks>
+    /// A reply can't break out of its block: a <c>&lt;result</c> or <c>&lt;/result</c> tag inside it (a sub-agent
+    /// quoting markup, or an external agent trying to forge another sub-agent's reply) has its <c>&lt;</c> written as
+    /// <c>&amp;lt;</c>; all other text is left verbatim. The name, which the model chose, is kept to one attribute
+    /// on one line.
+    /// </remarks>
     internal static ToolOutcome Replies(IReadOnlyList<SubAgentReply> replies, IReadOnlyList<string> evicted)
     {
         var text = new StringBuilder();
         foreach (var reply in replies)
         {
             text.Append("<result id=\"").Append(reply.Id)
-                .Append("\" name=\"").Append(reply.Name.Replace('"', '\''))
+                .Append("\" name=\"").Append(AttributeText(reply.Name))
                 .Append("\" status=\"").Append(reply.Status).Append('"');
             if (reply.Truncated)
             {
@@ -125,7 +132,7 @@ internal sealed class SubAgentTools
             }
 
             text.AppendLine(">")
-                .AppendLine(reply.Output.Length == 0 ? "(empty reply)" : reply.Output.TrimEnd())
+                .AppendLine(reply.Output.Length == 0 ? "(empty reply)" : ResultTag().Replace(reply.Output.TrimEnd(), "&lt;"))
                 .AppendLine("</result>");
         }
 
@@ -138,6 +145,18 @@ internal sealed class SubAgentTools
         // An error result only when nothing succeeded; a partly failed stage is data for the orchestrator to act on.
         return new ToolOutcome(text.ToString().TrimEnd(), IsError: replies.All(r => r.Status == SubAgentStatuses.Error));
     }
+
+    private static string AttributeText(string value) =>
+        new([.. value.Select(c => c switch
+        {
+            '"' => '\'',
+            '<' or '>' or '\r' or '\n' or '\t' => ' ',
+            _ => c,
+        })]);
+
+    /// <summary>The <c>&lt;</c> that opens a <c>&lt;result</c> or <c>&lt;/result</c> tag, in any case.</summary>
+    [GeneratedRegex(@"<(?=/?result\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ResultTag();
 
     private static ToolOutcome Json(object value) =>
         new(JsonSerializer.Serialize(value, new JsonSerializerOptions(TapeJson.Options)
