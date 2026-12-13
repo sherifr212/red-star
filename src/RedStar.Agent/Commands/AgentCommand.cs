@@ -176,7 +176,7 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
             observer.EndLine();
             if (result.HitStepLimit)
             {
-                err.MarkupLine($"[yellow]Stopped after {result.Steps} steps without a final answer (raise --max-steps).[/]");
+                err.MarkupLine($"[yellow]Stopped after {result.Steps} steps without a final answer (raise TapeAgent:MaxStepsPerRun in configuration).[/]");
                 return false;
             }
 

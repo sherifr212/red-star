@@ -26,6 +26,21 @@ if (!Console.IsOutputRedirected)
     }
 }
 
+// A redirected stream is a file or a pipe, not a console, so the setter above doesn't reach it (and is skipped when
+// stdout is redirected): its writer would use the OEM codepage, turning the answer's non-ASCII text and the '⇄'
+// sub-agent markers into '?'. Redirected streams get UTF-8 (no BOM) writers instead, set before anything captures
+// Console.Error. The hidden worker command replaces both writers again with its own.
+var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+if (Console.IsOutputRedirected)
+{
+    Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
+}
+
+if (Console.IsErrorRedirected)
+{
+    Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
+}
+
 var services = new ServiceCollection();
 
 // Same typed-client pipeline as redstar: LM Studio may run without auth (ConditionalAuthHandler strips the
