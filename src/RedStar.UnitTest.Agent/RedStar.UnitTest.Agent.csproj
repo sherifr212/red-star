@@ -20,6 +20,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Where the referenced RedStar.Agent project writes its build (its OutputPath). The process tests copy the real
+         executable from there (Fakes/AgentBuild), without any appsettings.local.json, and start it. -->
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>RedStarAgentBuildDirectory</_Parameter1>
+      <_Parameter2>$(MSBuildThisFileDirectory)..\..\build\agent\</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\RedStar.Base\RedStar.Base.csproj" />
     <ProjectReference Include="..\RedStar.Agent\RedStar.Agent.csproj" />
   </ItemGroup>

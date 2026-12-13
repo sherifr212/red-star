@@ -14,6 +14,11 @@ here are the executable form of that guide's invariants.
 - Everything runs in memory: `InMemoryTapeStore`, scripted chat clients, and in-memory configuration. No file
   system, except the read-only check of the tracked config files described below. No network: A2A endpoints run on
   ASP.NET's in-memory test server (`Microsoft.AspNetCore.TestHost`), never a socket.
+- **Except two categories, which run what a user runs.** `Processes` starts the real, built `redstar-agent`
+  (orchestrator and `worker` children) with real sockets and tapes on disk, against a scripted model endpoint on
+  loopback, so it is deterministic. `Claude` uses the real `claude` CLI. Both read the build from `build/agent/`
+  (the test project references `RedStar.Agent`, so building the tests builds it) through an isolated copy without
+  `*.local.json`, and write only under `%TEMP%/redstar-tests`.
 
 ## What's covered
 
@@ -26,6 +31,7 @@ here are the executable form of that guide's invariants.
 | `SubAgentWorkerTests` | The child side: a reply carries only the final answer (reasoning and tool traffic stay on the sub-agent's tape), the brief as the whole opening context, progress notes with tool names but never arguments, follow-ups in the same A2A context on the same tape, a second context rejected, condensing and then truncating an over-long reply, the step limit's best-effort reply, model failure as a failed task that leaves the worker serving, the agent card, brief validation, and `SubAgentUpdate.Classify` (raw status text, RedStar metadata or none, `input-required`, plain-message replies) |
 | `SubAgentPoolTests` | The orchestrator side: tasks in one call run in parallel, own `__sub__<n>` tapes and `sa<n>` ids (unique across restarts and forks), closing least-recently-used idle sub-agents at the limit, refusing only when working ones fill it, a stage refused on an invalid tape name changing nothing, `subagent_close`, progress keeping a slow sub-agent alive, silence/crash/cancellation killing one and reporting it failed, a turn the agent reports failed as an error reply that keeps the sub-agent (its reason kept ahead of any partial reply), follow-up routing, the reply-size backstop, dispose closing live and releasing failed ones (a sub-agent closed mid-turn stays closed; one still connecting is released when it arrives), external A2A agents (routing by `agent`, no process or tape, counting against the live limit, follow-ups, `input_required`, a forged or unknown status limited to the known values, unknown names failing up front, the tools describing them, connector config validation), an orchestrator run through `subagent_delegate` seeing only the contracted replies, helpful errors for empty tool arguments, role-specific instructions, and the worker's start info |
 | `ConsoleRunObserverTests` | Redirected stdout getting only the final answer (narration from tool steps held back), terminal output streaming, and the tagged `<result>` rendering of sub-agent replies (which a reply can't break out of) |
+| `SubAgentProcessTests` | Real processes: a pool on real `worker` children (a parallel stage that provably overlaps, a follow-up answered from the worker's kept context, tapes on disk, close ending the processes), cancellation killing a child, a child that can't start reporting its own stderr reason, `redstar-agent -p` running a parallel stage, follow-up, serial stage and close and answering from their results, and the REPL keeping sub-agents alive across user turns until `,quit` |
 | `CategoryConventionTests` (in `TestCategories.cs`) | Every test class has exactly one known category (see [Test categories](#test-categories)) |
 | `ProviderAgentBuilderTests` | Kilo routing through `ProviderAgentBuilder` against a fake gateway: model listing, rejecting a model that isn't listed, no `Authorization` header without a key, `DefaultProvider` routing |
 
@@ -55,7 +61,15 @@ here are the executable form of that guide's invariants.
     (`input-required`), `TaskName`/`FollowUp` parsed from the prompt. A script that returns without replying is a
     crash; one that waits on `turn.CancellationToken` hangs until killed. `ScriptedSubAgentLauncher.Echo()`
     answers with the task name.
-  - **Timing.** No test starts a real process. Keep timing-based tests' margins wide (gaps well under the idle
+  - **Real processes (`Processes`).** `FakeModelServer` is an OpenAI-compatible endpoint (`/models`, streamed
+    `/chat/completions`) on a loopback port, answered by a script; `ProviderEnvironment()` points a process's Kilo
+    provider at it. `ArithmeticScript` plays both roles: as orchestrator it runs the sub-agent graph the user's
+    prompt describes (a parallel stage, a follow-up, a serial stage briefed with earlier results, close) and
+    answers only from the returned `<result>` blocks; as sub-agent it calls a real tape tool, then does arithmetic
+    on its own brief, so a correct follow-up proves the worker kept its context. `AgentBuild` copies the built
+    executable without `*.local.json`, runs it (`RunAsync`, with stdin lines for the REPL), and checks that child
+    pids (from the `(pid N)` markers) have exited.
+  - **Timing.** Only the `Processes` and `Claude` categories start real processes. Keep timing-based tests' margins wide (gaps well under the idle
     timeout), since a loaded machine stretches delays.
 - **Tape assertions:** read entries back with `session.Current.ReadAsync()` and check `Kind`, `AnchorName`, and
   payload or meta properties. Expect `session/start` as entry 0.
@@ -88,6 +102,7 @@ category or an unknown one, so a new test class must pick one (or add a category
 | `Terminal` | `ConsoleRunObserverTests` | `Terminal/` |
 | `Configuration` | `AgentOptionsFactoryTests`, `ProviderAgentBuilderTests` | `Configuration/`, `ProviderAgentBuilder`, tracked `appsettings*.json` |
 | `Conventions` | `CategoryConventionTests` | this test project's structure |
+| `Processes` | `SubAgentProcessTests` | anything a real run crosses: `Orchestration/`, `Commands/`, `Program.cs`, `Terminal/` output, provider wiring |
 
 A change that crosses areas runs each affected category, for example `Category=Runtime|Category=Orchestration`
 after a change to `TapeAgentRunner` that the workers depend on. The `Tapes`, `Context` and `Runtime` code sits

@@ -39,7 +39,20 @@ internal static class TestCategories
     /// <summary>Checks on the test project itself.</summary>
     public const string Conventions = "Conventions";
 
-    public static IReadOnlyList<string> All { get; } = [Tapes, Context, Runtime, Orchestration, Terminal, Configuration, Conventions];
+    /// <summary>
+    /// The real <c>redstar-agent</c> executable as a user runs it: orchestrator and worker processes, loopback sockets,
+    /// A2A over HTTP, tapes on disk, the Kilo provider against a scripted model endpoint. Deterministic, but slower.
+    /// </summary>
+    public const string Processes = "Processes";
+
+    /// <summary>
+    /// The real <c>claude</c> CLI: Claude Code as a sub-agent, and Claude behind the model endpoint of a real
+    /// orchestration. Skipped when <c>claude</c> is not on PATH, cannot answer, or <c>REDSTAR_CLAUDE_TESTS=0</c>.
+    /// </summary>
+    public const string Claude = "Claude";
+
+    public static IReadOnlyList<string> All { get; } =
+        [Tapes, Context, Runtime, Orchestration, Terminal, Configuration, Conventions, Processes, Claude];
 }
 
 [Trait(TestCategories.Name, TestCategories.Conventions)]

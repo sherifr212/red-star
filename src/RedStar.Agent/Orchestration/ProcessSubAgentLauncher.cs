@@ -52,8 +52,17 @@ internal interface ISubAgentLauncher
 /// <para>Each child gets its own <see cref="HttpClient"/> (not the factory's): it carries that child's token, has no
 /// overall timeout (the pool's idle timeout bounds a turn) and bypasses any proxy, since the endpoint is
 /// loopback.</para>
+/// <para>The orchestrator always starts its own executable. <paramref name="executablePath"/> and
+/// <paramref name="environment"/> exist for hosts that are not <c>redstar-agent</c> itself -- the process tests, whose
+/// process is <c>testhost</c> -- to name the RedStar executable and add settings for its children.</para>
 /// </remarks>
-internal sealed class ProcessSubAgentLauncher(string provider, string model) : ISubAgentLauncher
+/// <param name="provider">The orchestrator's resolved provider.</param>
+/// <param name="model">The orchestrator's resolved model.</param>
+/// <param name="executablePath">The RedStar executable to start (an apphost, or an app <c>.dll</c> run through the
+/// <c>dotnet</c> muxer); null for this process's own.</param>
+/// <param name="environment">Extra environment variables for every child, on top of the inherited ones; null for none.</param>
+internal sealed class ProcessSubAgentLauncher(
+    string provider, string model, string? executablePath = null, IReadOnlyDictionary<string, string?>? environment = null) : ISubAgentLauncher
 {
     public const string WorkerCommandName = "worker";
 
@@ -64,9 +73,16 @@ internal sealed class ProcessSubAgentLauncher(string provider, string model) : I
 
     public async Task<ISubAgentConnection> LaunchAsync(string tapeName, CancellationToken cancellationToken)
     {
-        var processPath = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate this executable to start a sub-agent.");
+        var (processPath, entryAssemblyPath) = ResolveExecutable(executablePath);
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var startInfo = BuildStartInfo(processPath, Assembly.GetEntryAssembly()?.Location, provider, model, tapeName, token);
+        var startInfo = BuildStartInfo(processPath, entryAssemblyPath, provider, model, tapeName, token);
+        foreach (var (name, value) in environment ?? new Dictionary<string, string?>())
+        {
+            startInfo.Environment[name] = value;
+        }
+
+        startInfo.Environment["TapeAgent__Session"] = tapeName; // never overridable: one tape per child
+        startInfo.Environment[SubAgentA2A.TokenEnvironmentVariable] = token;
         var process = Process.Start(startInfo) ?? throw new InvalidOperationException("The sub-agent process did not start.");
         var child = new ChildProcess(process);
         try
@@ -94,6 +110,24 @@ internal sealed class ProcessSubAgentLauncher(string provider, string model) : I
             await child.DisposeAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    /// <summary>The process to start and, when that is the <c>dotnet</c> muxer, the app <c>.dll</c> it runs.</summary>
+    internal static (string ProcessPath, string? EntryAssemblyPath) ResolveExecutable(string? executablePath)
+    {
+        if (executablePath is null)
+        {
+            return (Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate this executable to start a sub-agent."),
+                Assembly.GetEntryAssembly()?.Location);
+        }
+
+        if (!string.Equals(Path.GetExtension(executablePath), ".dll", StringComparison.OrdinalIgnoreCase))
+        {
+            return (executablePath, null);
+        }
+
+        var muxer = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host ? host : "dotnet";
+        return (muxer, executablePath);
     }
 
     internal static ProcessStartInfo BuildStartInfo(

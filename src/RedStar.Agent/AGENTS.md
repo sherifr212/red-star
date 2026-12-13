@@ -237,10 +237,12 @@ the runner works headless (tests use `NullRunObserver`).
 - **Live smoke test with no key:** set `TapeAgent__Ephemeral=true` and `TapeAgent__DefaultProvider=Kilo`, then
   run `RedStar.Agent.exe -p "Reply with exactly: ok"`. It uses Kilo's free model and writes nothing to disk.
   It also exercises orchestration end to end: the sub-agent processes inherit both variables.
-- **Tests and child processes.** No test starts a real process or opens a socket. The fakes host real
-  `SubAgentWorker`s (or scripted A2A handlers) in `SubAgentHost` on ASP.NET's in-memory test server and connect
-  MAF's `A2AAgent` to them, so the whole A2A path is exercised. `ProcessSubAgentLauncher.BuildStartInfo` is tested
-  as data.
+- **Tests and child processes.** Most tests host real `SubAgentWorker`s (or scripted A2A handlers) in
+  `SubAgentHost` on ASP.NET's in-memory test server and connect MAF's `A2AAgent` to them, so the whole A2A path
+  runs without a process or socket. The `Processes` test category runs the real thing: the built executable as
+  orchestrator (`-p` and the REPL) and as `worker` children, A2A over loopback HTTP, and the Kilo provider against
+  a scripted OpenAI-compatible endpoint on a real socket. For that, `ProcessSubAgentLauncher` takes an optional
+  executable path and extra child environment; production passes neither and starts its own executable.
 
 ## Adding a provider
 

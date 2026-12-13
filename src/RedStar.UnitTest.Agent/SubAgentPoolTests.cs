@@ -682,6 +682,26 @@ public sealed class SubAgentPoolTests
         Assert.False(info.UseShellExecute);
     }
 
+    [Theory]
+    [InlineData(@"C:\agent\RedStar.Agent.exe", @"C:\agent\RedStar.Agent.exe", null)]
+    [InlineData(@"C:\agent\RedStar.Agent.dll", "dotnet", @"C:\agent\RedStar.Agent.dll")] // an app dll runs through the muxer
+    public void Launcher_CanStartANamedExecutable_ForHostsThatAreNotRedStarItself(string path, string expectedProcess, string? expectedEntry)
+    {
+        var (process, entry) = ProcessSubAgentLauncher.ResolveExecutable(path);
+
+        Assert.Equal(expectedEntry, entry);
+        if (expectedEntry is null || System.Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is not { Length: > 0 })
+        {
+            Assert.Equal(expectedProcess, process);
+        }
+        else
+        {
+            Assert.Equal("dotnet", Path.GetFileNameWithoutExtension(process), ignoreCase: true);
+        }
+
+        Assert.Equal(System.Environment.ProcessPath, ProcessSubAgentLauncher.ResolveExecutable(null).ProcessPath); // production: itself
+    }
+
     [Fact]
     public void RemoteConnector_RejectsBadConfiguration()
     {
