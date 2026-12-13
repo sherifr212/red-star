@@ -66,6 +66,11 @@ internal sealed class TapeAgentOptions
     /// Most sub-agents alive (working, or idle awaiting a follow-up) at once. When a new stage needs room, idle ones are
     /// closed least recently used first; only working ones can make a delegation fail on this limit.
     /// </summary>
+    /// <remarks>
+    /// External agents (<see cref="RemoteAgents"/>) count too, although they start no local process: each holds an
+    /// open A2A conversation, and while working it is a stream the orchestrator waits on and work billed somewhere.
+    /// The limit bounds how much the orchestrator has in flight, not just how many children it runs.
+    /// </remarks>
     public int MaxSubAgents { get; set; } = 4;
 
     /// <summary>

@@ -486,6 +486,21 @@ public sealed class SubAgentPoolTests
     }
 
     [Fact]
+    public async Task ExternalAgents_CountAgainstTheLiveLimit_LikeLocalOnes()
+    {
+        var remote = new ScriptedRemoteConnector(turn => turn.ReplyAsync("remote"), new RemoteAgentInfo("reviewer", ""));
+        await using var pool = Pool(ScriptedSubAgentLauncher.Echo(), maxLive: 1, remote: remote);
+
+        await pool.DelegateAsync([Task("review", agent: "reviewer")]);
+        var tooMany = await Assert.ThrowsAsync<ArgumentException>(() => pool.DelegateAsync([Task("a"), Task("b")]));
+        var next = await pool.DelegateAsync([Task("local")]);
+
+        Assert.Contains("limit is 1", tooMany.Message);
+        Assert.Equal(["sa1"], next.Evicted); // the idle external agent made room, as an idle local one would
+        Assert.Equal([SubAgentStates.Closed, SubAgentStates.Idle], pool.List().Select(i => i.State));
+    }
+
+    [Fact]
     public async Task UnknownExternalAgent_FailsBeforeAnythingStarts_AndNamesTheConfiguredOnes()
     {
         var launcher = ScriptedSubAgentLauncher.Echo();

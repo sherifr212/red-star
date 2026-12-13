@@ -132,7 +132,8 @@ agent from configuration.
 - **Parallel vs serial.** One `subagent_delegate` or `subagent_follow_up` call runs all its items concurrently
   and returns when every one has replied, so successive calls are serial stages.
 - **Lifetime.** A sub-agent stays alive after replying and keeps its own context for follow-ups. It counts
-  against `MaxSubAgents` until `subagent_close`. Models forget to close, so when a stage needs room the pool closes
+  against `MaxSubAgents` until `subagent_close`; so does an external agent, by design, though it starts no process
+  (the limit bounds what is in flight, not just child processes). Models forget to close, so when a stage needs room the pool closes
   the least recently used *idle* sub-agents and the tool result says which. Only *working* sub-agents can make a
   delegation fail on the limit. Silence past the idle timeout, a crash or a protocol error kills a sub-agent and
   reports it `failed`; that fails one item, not the stage. A turn the agent itself reports `failed` is an `error`

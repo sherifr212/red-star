@@ -25,7 +25,7 @@ internal static class SubAgentStates
 }
 
 /// <summary>Limits for a <see cref="SubAgentPool"/>.</summary>
-/// <param name="MaxLive">Most sub-agents alive (working or idle) at once.</param>
+/// <param name="MaxLive">Most sub-agents alive (working or idle) at once, external agents included.</param>
 /// <param name="ReplyMaxChars">Longest reply handed to the orchestrator model.</param>
 /// <param name="IdleTimeout">Longest a working sub-agent may go without a progress note or its reply.</param>
 /// <param name="ConnectTimeout">Longest starting or connecting to a sub-agent may take; <see cref="IdleTimeout"/> when null.</param>

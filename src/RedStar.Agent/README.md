@@ -54,7 +54,7 @@ With `TapeAgent:Orchestrate` on (the default), the agent you talk to never does 
    on request, then cut.
 5. After replying, a sub-agent waits. The orchestrator can send it a narrow `subagent_follow_up` (it answers just
    that question, from its own context) or end it with `subagent_close`. At most `MaxSubAgents` may be alive at
-   once; when more are needed, the least recently used idle ones are closed to make room. A sub-agent that runs
+   once, external agents included; when more are needed, the least recently used idle ones are closed to make room. A sub-agent that runs
    out of steps is asked for a best-effort partial reply.
 6. While a sub-agent works it sends progress notes (each step, and each tool it calls), shown as `⇄` lines, plus a
    silent heartbeat, so a long model call doesn't count as silence. One that
