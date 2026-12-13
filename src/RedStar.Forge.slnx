@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/Forge/">
+    <Project Path="RedStar.Forge/RedStar.Forge.csproj" />
+    <Project Path="RedStar.UnitTest.Forge/RedStar.UnitTest.Forge.csproj" />
+  </Folder>
+  <Folder Name="/Base/">
+    <Project Path="RedStar.Base/RedStar.Base.csproj" />
+  </Folder>
+</Solution>
