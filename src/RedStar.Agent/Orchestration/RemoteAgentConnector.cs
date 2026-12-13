@@ -10,7 +10,9 @@ using RedStar.Agent.Configuration;
 namespace RedStar.Agent.Orchestration;
 
 /// <summary>An external agent the orchestrator may delegate to.</summary>
-internal sealed record RemoteAgentInfo(string Name, string Description);
+/// <param name="ModelHint">Null for an agent that runs its own model (an A2A agent: a task names no model);
+/// otherwise the agent takes the task's model, and this says which values fit (the Claude Code sub-agent).</param>
+internal sealed record RemoteAgentInfo(string Name, string Description, string? ModelHint = null);
 
 /// <summary>Connects to configured external A2A agents.</summary>
 internal interface IRemoteAgentConnector
@@ -18,8 +20,11 @@ internal interface IRemoteAgentConnector
     /// <summary>The configured agents, in configuration order.</summary>
     IReadOnlyList<RemoteAgentInfo> Agents { get; }
 
-    /// <summary>Resolves the named agent's card and returns a fresh connection (a new A2A conversation).</summary>
-    Task<ISubAgentConnection> ConnectAsync(string name, CancellationToken cancellationToken);
+    /// <summary>Returns a fresh connection to the named agent (a new conversation).</summary>
+    /// <param name="name">The agent's name.</param>
+    /// <param name="model">The task's model; empty for an agent without a <see cref="RemoteAgentInfo.ModelHint"/>.</param>
+    /// <param name="cancellationToken">Cancels connecting.</param>
+    Task<ISubAgentConnection> ConnectAsync(string name, string model, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -76,7 +81,7 @@ internal sealed class RemoteAgentConnector : IRemoteAgentConnector, IDisposable
 
     public IReadOnlyList<RemoteAgentInfo> Agents { get; }
 
-    public async Task<ISubAgentConnection> ConnectAsync(string name, CancellationToken cancellationToken)
+    public async Task<ISubAgentConnection> ConnectAsync(string name, string model, CancellationToken cancellationToken)
     {
         if (!_options.TryGetValue(name?.Trim() ?? "", out var options))
         {

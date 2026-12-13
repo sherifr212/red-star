@@ -133,6 +133,8 @@ internal sealed partial class ArithmeticScript
         objective = "Add the numbers.",
         context = "numbers: " + numbers,
         output_contract = "Only the result, as a number.",
+        provider = "Kilo", // the orchestrator always names what each sub-agent runs on
+        model = FakeModelServer.ModelId,
     };
 
     private static int LastIndex(IReadOnlyList<ModelMessage> messages, string role)

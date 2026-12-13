@@ -25,13 +25,23 @@ internal interface ISubAgentConnection : IAsyncDisposable
 
     /// <summary>Terminates a local sub-agent at once (timeout, cancellation); nothing for an external agent.</summary>
     void Kill();
+
+    /// <summary>What one streamed update means. A2A agents use <see cref="SubAgentUpdate.Classify"/>.</summary>
+    SubAgentUpdate Classify(AgentResponseUpdate update) => SubAgentUpdate.Classify(update);
+
+    /// <summary>
+    /// The reason, when <paramref name="exception"/> means only this turn failed and the sub-agent can take a
+    /// follow-up; null when the sub-agent itself is lost (the default: an A2A agent reports a failed turn as a
+    /// failed task instead of throwing).
+    /// </summary>
+    string? TurnFailure(Exception exception) => null;
 }
 
 /// <summary>Starts local sub-agents. Production starts child processes; tests host workers in memory.</summary>
 internal interface ISubAgentLauncher
 {
-    /// <summary>Starts a sub-agent that records to <paramref name="tapeName"/> and connects to it.</summary>
-    Task<ISubAgentConnection> LaunchAsync(string tapeName, CancellationToken cancellationToken);
+    /// <summary>Starts a sub-agent that records to <paramref name="tapeName"/>, on the task's provider and model, and connects to it.</summary>
+    Task<ISubAgentConnection> LaunchAsync(string tapeName, string provider, string model, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -56,13 +66,11 @@ internal interface ISubAgentLauncher
 /// <paramref name="environment"/> exist for hosts that are not <c>redstar-agent</c> itself -- the process tests, whose
 /// process is <c>testhost</c> -- to name the RedStar executable and add settings for its children.</para>
 /// </remarks>
-/// <param name="provider">The orchestrator's resolved provider.</param>
-/// <param name="model">The orchestrator's resolved model.</param>
 /// <param name="executablePath">The RedStar executable to start (an apphost, or an app <c>.dll</c> run through the
 /// <c>dotnet</c> muxer); null for this process's own.</param>
 /// <param name="environment">Extra environment variables for every child, on top of the inherited ones; null for none.</param>
 internal sealed class ProcessSubAgentLauncher(
-    string provider, string model, string? executablePath = null, IReadOnlyDictionary<string, string?>? environment = null) : ISubAgentLauncher
+    string? executablePath = null, IReadOnlyDictionary<string, string?>? environment = null) : ISubAgentLauncher
 {
     public const string WorkerCommandName = "worker";
 
@@ -71,7 +79,7 @@ internal sealed class ProcessSubAgentLauncher(
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
-    public async Task<ISubAgentConnection> LaunchAsync(string tapeName, CancellationToken cancellationToken)
+    public async Task<ISubAgentConnection> LaunchAsync(string tapeName, string provider, string model, CancellationToken cancellationToken)
     {
         var (processPath, entryAssemblyPath) = ResolveExecutable(executablePath);
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));

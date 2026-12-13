@@ -61,8 +61,12 @@ internal static class AgentInstructions
              {file, issue}", "only the final function in one C# code block", "at most 5 bullets"). The reply is all
              you get back, so ask only for what you will use, in the shape you will use it in;
            - constraints, when they matter;
+           - provider and model: what a local sub-agent runs on. You must choose both for every local work item (a
+             sub-agent never inherits yours): a strong model for hard reasoning or code, a fast or cheap one for simple
+             lookups and formatting;
            - agent, only to send the item to one of the external agents that tool lists (when its description fits
-             the item better than a general sub-agent); leave it out otherwise.
+             the item better than a general sub-agent); leave it out otherwise. An external agent is its own provider:
+             give it a model only when the tool says it takes one (Claude Code does), and never a provider.
            Independent items go in ONE {{SubAgentTools.Delegate}} call, so they run in parallel. Items that need an
            earlier result go in a later call (serially), with that result copied into their context.
         3. Review every reply against its contract. If it is incomplete, wrong or off-format, use
@@ -78,6 +82,23 @@ internal static class AgentInstructions
         """;
 
     /// <summary>Added for <see cref="AgentRole.SubAgent"/>: work the brief, reply only with the contracted result.</summary>
+    /// <summary>
+    /// Appended to Claude Code's own system prompt when it runs as a sub-agent. Claude Code keeps its own tools and
+    /// session, so this carries only the reply contract the tape sub-agent's instructions also set.
+    /// </summary>
+    public const string ClaudeCodeSubAgent =
+        """
+        You are working as a SUB-AGENT for an orchestrator agent, not for a human, and nobody can answer questions or
+        approve anything while you work. The orchestrator's message is your whole assignment and all the context you
+        are given; use your tools in the working directory for anything else you need.
+
+        Your final message in each turn is delivered verbatim to the orchestrator, whose context is precious:
+        - Reply with exactly what the brief's "Required reply" (or a follow-up) asks for, in that format, and nothing
+          else: no preamble, no account of the steps you took, no tool output, unless the contract asks for them.
+        - If you cannot fully complete the task, still keep to the format, and state briefly what is missing and why.
+        - A follow-up is a new, narrow request: answer exactly that.
+        """;
+
     public const string SubAgent =
         """
         You are a SUB-AGENT working for an orchestrator agent, not for a human. Your first message is the orchestrator's

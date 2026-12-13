@@ -42,10 +42,12 @@ With `TapeAgent:Orchestrate` on (the default), the agent you talk to never does 
 
 1. It plans the request into work items, as far as it can see at that moment, and re-plans as results arrive.
 2. It delegates them with `subagent_delegate`. Each work item starts a **sub-agent**: the same executable, run as
-   a child process (`redstar-agent worker`), on the same provider and model, recording to its own tape
-   (`<session>__sub__<n>`). Items in one call run **in parallel**. Items that need an earlier result go in a
-   later call (**serially**). A work item can instead go to an **external A2A agent** you configured in
-   `TapeAgent:RemoteAgents` (see [Sub-agents speak A2A](#sub-agents-speak-a2a)).
+   a child process (`redstar-agent worker`), recording to its own tape (`<session>__sub__<n>`), on the
+   `provider` and `model` the orchestrator names for that item: it picks them per item (a strong model for hard
+   work, a cheap one for simple lookups), and a sub-agent never silently inherits the orchestrator's. Items in one
+   call run **in parallel**. Items that need an earlier result go in a later call (**serially**). A work item can
+   instead go to **Claude Code** (see [Claude Code as a sub-agent](#claude-code-as-a-sub-agent)) or to an
+   **external A2A agent** you configured in `TapeAgent:RemoteAgents` (see [Sub-agents speak A2A](#sub-agents-speak-a2a)).
 3. The orchestrator writes each sub-agent's starting context, its brief: an `objective`, the `context` it needs
    and nothing more, optional `constraints`, and an `output_contract` that says exactly what to reply and in
    which format. The sub-agent sees only that brief, never the orchestrator's conversation.
@@ -87,6 +89,22 @@ Microsoft Agent Framework's A2A client (`Microsoft.Agents.AI.A2A`). There is no 
 - Card addresses are checked before anything is sent. Only the configured URL's host (or `AllowedHosts`) may
   receive requests, and plain `http` is accepted only on loopback, so a card can't steer your key elsewhere.
 
+### Claude Code as a sub-agent
+
+When the `claude` CLI is installed (on PATH, or at `RedStar:Agents:ClaudeCode:CliPath`) and logged in, the
+orchestrator can hand a work item to **Claude Code** by setting the task's `agent` to `claude-code` and naming a
+Claude `model` (`sonnet`, `opus`, `haiku`, `fable` or a full id). Nothing to configure: it is on by default
+(`TapeAgent:ClaudeCode:Enabled`), and the startup banner says whether the CLI was found.
+
+- Claude Code works in `TapeAgent:ClaudeCode:WorkingDirectory` (default: the directory you started
+  `redstar-agent` in) with its own tools, read-only by default (`Read`, `Grep`, `Glob`). It runs unattended, so
+  widen `AllowedTools` (for example with `Edit`, `Bash`) only where that is acceptable. `MaxBudgetUsd` caps
+  each turn's spend.
+- It gets the same brief, its reply is only its final message, written to the contract, and it keeps its session
+  for follow-ups. The tools it uses show up as `⇄` progress lines.
+- Authentication is the CLI's own (`claude auth login`), or an API key with `RedStar:Agents:ClaudeCode:AuthMode`
+  set to `ApiKey`.
+
 ## Usage
 
 ```
@@ -108,7 +126,7 @@ Config is layered `appsettings.json` → `appsettings.local.json` → environmen
 
 - **Providers.** `RedStar:Agents:GoogleAI:*`, `RedStar:Agents:LMStudio:*`, `RedStar:Agents:OpenRouter:*` and `RedStar:Agents:Kilo:*` are the same sections and keys `redstar` reads. Endpoints, API keys, thinking effort, sampling and hosted tools are all set there.
 - **Provider choice.** `--agent` wins; without it, `TapeAgent:DefaultProvider` (`GoogleAI`, `LMStudio`, `OpenRouter` or `Kilo`) picks the provider; when that is empty too, GoogleAI. An unsupported value in either place is an error, not a silent fallback. `RedStar:Agent` (the CLI's key) is ignored. `--model` overrides the chosen provider's `DefaultModel`.
-- **Tape.** The `TapeAgent:*` section holds `DefaultProvider`, `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery`, `SystemPrompt`, `ShowReasoning`, `Ephemeral`, and the orchestration keys `Orchestrate`, `MaxSubAgents`, `SubAgentReplyMaxChars`, `SubAgentIdleTimeoutSeconds` and `RemoteAgents` (external A2A agents: `Name`, `Url`, `Description`, `ApiKey`, `AllowedHosts`).
+- **Tape.** The `TapeAgent:*` section holds `DefaultProvider`, `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery`, `SystemPrompt`, `ShowReasoning`, `Ephemeral`, and the orchestration keys `Orchestrate`, `MaxSubAgents`, `SubAgentReplyMaxChars`, `SubAgentIdleTimeoutSeconds`, `RemoteAgents` and `ClaudeCode` (the built-in Claude Code sub-agent) (external A2A agents: `Name`, `Url`, `Description`, `ApiKey`, `AllowedHosts`).
 
 [`appsettings.local.sample.json`](appsettings.local.sample.json) is a commented reference copy of every setting: copy it to `appsettings.local.json` and fill in your values. `appsettings.local.json` is git-ignored (every `*.local.json` is, in `src/` and `build/`), so your keys stay on your machine. API keys can also come from the `RedStar__Agents__<Provider>__ApiKey` environment variables.
 

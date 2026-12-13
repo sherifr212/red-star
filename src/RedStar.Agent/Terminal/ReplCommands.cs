@@ -161,7 +161,8 @@ internal sealed class ReplCommands(TapeSession session, TapeAgentRunner runner, 
                 {
                     err.MarkupLine(
                         $"[magenta]{Markup.Escape(agent.Id)}[/] {Markup.Escape(agent.Name)} · {agent.State} · {agent.Turns} turn(s) · " +
-                        (agent.Agent.Length > 0 ? $"external agent {Markup.Escape(agent.Agent)}" : $"tape {Markup.Escape(agent.Tape)}"));
+                        (agent.Agent.Length > 0 ? $"external agent {Markup.Escape(agent.Agent)}" : $"{Markup.Escape(agent.Provider)} · tape {Markup.Escape(agent.Tape)}") +
+                        (agent.Model.Length > 0 ? $" · model {Markup.Escape(agent.Model)}" : ""));
                 }
 
                 if (pool.List().Count == 0)
@@ -171,7 +172,7 @@ internal sealed class ReplCommands(TapeSession session, TapeAgentRunner runner, 
 
                 if (pool.RemoteAgents.Count > 0)
                 {
-                    err.MarkupLine($"[grey]External A2A agents: {Markup.Escape(string.Join(", ", pool.RemoteAgents.Select(a => a.Name)))}[/]");
+                    err.MarkupLine($"[grey]External agents: {Markup.Escape(string.Join(", ", pool.RemoteAgents.Select(a => a.Name)))}[/]");
                 }
 
                 break;

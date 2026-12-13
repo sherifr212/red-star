@@ -16,6 +16,7 @@ namespace RedStar.UnitTest.Agent;
 [Trait(TestCategories.Name, TestCategories.Orchestration)]
 public sealed class SubAgentPoolTests
 {
+    /// <summary>A brief; a local one names a provider and model, as the pool requires, and an external one neither.</summary>
     private static SubAgentBrief Task(string name, string agent = "") => new()
     {
         Name = name,
@@ -23,6 +24,8 @@ public sealed class SubAgentPoolTests
         Context = "none",
         OutputContract = "One word.",
         Agent = agent,
+        Provider = agent.Length == 0 ? "Kilo" : "",
+        Model = agent.Length == 0 ? "kilo-auto/free" : "",
     };
 
     private static SubAgentPool Pool(
@@ -500,6 +503,52 @@ public sealed class SubAgentPoolTests
         Assert.Equal([SubAgentStates.Closed, SubAgentStates.Idle], pool.List().Select(i => i.State));
     }
 
+    [Theory]
+    [InlineData("", "kilo-auto/free", "needs both 'provider'")]
+    [InlineData("Kilo", "", "needs both 'provider'")]
+    [InlineData("Nope", "m", "unknown provider 'Nope'")]
+    public async Task LocalTask_MustNameItsProviderAndModel_NothingIsInheritedFromTheOrchestrator(string provider, string model, string error)
+    {
+        var launcher = ScriptedSubAgentLauncher.Echo();
+        await using var pool = Pool(launcher);
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => pool.DelegateAsync([Task("ok"), Task("bad") with { Provider = provider, Model = model }]));
+
+        Assert.Contains(error, ex.Message);
+        Assert.Contains("'bad'", ex.Message);
+        Assert.Empty(launcher.Connections); // refused before anything started
+        Assert.Empty(pool.List());
+    }
+
+    [Fact]
+    public async Task LocalTask_StartsOnTheProviderAndModelItNames()
+    {
+        var launcher = ScriptedSubAgentLauncher.Echo();
+        await using var pool = Pool(launcher);
+
+        await pool.DelegateAsync([Task("a") with { Provider = "openrouter", Model = "anthropic/claude-sonnet-4.5" }, Task("b")]);
+
+        Assert.Equal([("OpenRouter", "anthropic/claude-sonnet-4.5"), ("Kilo", "kilo-auto/free")], launcher.LaunchedModels); // provider made canonical
+        Assert.Equal(
+            [("OpenRouter", "anthropic/claude-sonnet-4.5"), ("Kilo", "kilo-auto/free")],
+            pool.List().Select(i => (i.Provider, i.Model)));
+    }
+
+    [Theory]
+    [InlineData("Kilo", "")]
+    [InlineData("", "some-model")]
+    public async Task A2AAgent_RunsItsOwnModel_SoATaskThatNamesOneIsRefused(string provider, string model)
+    {
+        var remote = new ScriptedRemoteConnector(turn => turn.ReplyAsync("x"), new RemoteAgentInfo("reviewer", ""));
+        await using var pool = Pool(ScriptedSubAgentLauncher.Echo(), remote: remote);
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(
+            () => pool.DelegateAsync([Task("a", agent: "reviewer") with { Provider = provider, Model = model }]));
+
+        Assert.Contains("runs its own model", ex.Message);
+        Assert.Empty(remote.Connected);
+    }
+
     [Fact]
     public async Task UnknownExternalAgent_FailsBeforeAnythingStarts_AndNamesTheConfiguredOnes()
     {
@@ -562,8 +611,8 @@ public sealed class SubAgentPoolTests
             {
                 ["tasks"] = JsonDocument.Parse(
                     """
-                    [{"name":"a","objective":"do a","context":"ctx a","output_contract":"one word"},
-                     {"name":"b","objective":"do b","context":"ctx b","output_contract":"one word"}]
+                    [{"name":"a","objective":"do a","context":"ctx a","output_contract":"one word","provider":"Kilo","model":"kilo-auto/free"},
+                     {"name":"b","objective":"do b","context":"ctx b","output_contract":"one word","provider":"Kilo","model":"kilo-auto/free"}]
                     """).RootElement.Clone(),
             }),
             ScriptedChatClient.Call("c2", SubAgentTools.Close, new()),
@@ -640,10 +689,15 @@ public sealed class SubAgentPoolTests
         var delegateTool = subAgentTools.Declarations.Single(t => t.Name == SubAgentTools.Delegate);
         var listed = await subAgentTools.InvokeAsync(SubAgentTools.List, new ToolArguments(new Dictionary<string, object?>()), CancellationToken.None);
 
-        Assert.Contains("reviewer (reviews code)", delegateTool.Description);
-        Assert.Contains("; translator.", delegateTool.Description); // no configured description: the name alone, no card lookup
-        Assert.Contains("\"agent\"", ((AIFunctionDeclaration)delegateTool).JsonSchema.ToString());
+        Assert.Contains("reviewer (reviews code) -- no 'provider' or 'model'", delegateTool.Description);
+        Assert.Contains("; translator -- no 'provider' or 'model'.", delegateTool.Description); // no configured description: the name alone
+        var schema = ((AIFunctionDeclaration)delegateTool).JsonSchema.ToString();
+        Assert.Contains("\"agent\"", schema);
+        Assert.Contains("\"provider\"", schema);
+        Assert.Contains("\"model\"", schema);
+        Assert.Contains("needs 'provider' (one of GoogleAI, LMStudio, OpenRouter, Kilo) and 'model'", delegateTool.Description);
         Assert.Contains("\"external_agents\"", listed.Output);
+        Assert.Contains("\"providers\"", listed.Output);
     }
 
     [Fact]
@@ -730,7 +784,7 @@ public sealed class SubAgentPoolTests
     {
         public IReadOnlyList<RemoteAgentInfo> Agents { get; } = agents;
 
-        public async Task<ISubAgentConnection> ConnectAsync(string name, CancellationToken cancellationToken)
+        public async Task<ISubAgentConnection> ConnectAsync(string name, string model, CancellationToken cancellationToken)
         {
             await System.Threading.Tasks.Task.Delay(Timeout.Infinite, cancellationToken);
             throw new InvalidOperationException("unreachable");
@@ -744,17 +798,17 @@ public sealed class SubAgentPoolTests
 
         public TaskCompletionSource Gate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async Task<ISubAgentConnection> LaunchAsync(string tapeName, CancellationToken cancellationToken)
+        public async Task<ISubAgentConnection> LaunchAsync(string tapeName, string provider, string model, CancellationToken cancellationToken)
         {
             Requested.TrySetResult();
             await Gate.Task.WaitAsync(cancellationToken);
-            return await inner.LaunchAsync(tapeName, cancellationToken);
+            return await inner.LaunchAsync(tapeName, provider, model, cancellationToken);
         }
     }
 
     private sealed class HangingLauncher : ISubAgentLauncher
     {
-        public async Task<ISubAgentConnection> LaunchAsync(string tapeName, CancellationToken cancellationToken)
+        public async Task<ISubAgentConnection> LaunchAsync(string tapeName, string provider, string model, CancellationToken cancellationToken)
         {
             await System.Threading.Tasks.Task.Delay(Timeout.Infinite, cancellationToken);
             throw new InvalidOperationException("unreachable");

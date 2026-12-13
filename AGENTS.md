@@ -35,7 +35,7 @@ A .NET 10 toolkit for talking to LLM backends through one abstraction: the Micro
 | `GoogleAI` (agent default) | `Google.GenAI` SDK (not OpenAI-compatible) | key required | `GET v1beta/models` | yes | yes |
 | `OpenRouter` | OpenAI SDK | key required | `GET /models` | yes | yes |
 | `Kilo` | OpenAI SDK | optional (free models are anonymous) | `GET /models` (public) | yes | yes |
-| `ClaudeCode` | `claude` CLI subprocess, stream-json | CLI login or API key | fixed alias catalog | yes | no |
+| `ClaudeCode` | `claude` CLI subprocess, stream-json | CLI login or API key | fixed alias catalog | yes | as a sub-agent only (`claude-code`) |
 
 Provider names are the plain strings in `AgentNames` (matched case-insensitively), not an enum.
 

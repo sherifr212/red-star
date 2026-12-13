@@ -62,35 +62,43 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
             return 1;
         }
 
-        RemoteAgentConnector? remoteAgents;
+        RemoteAgentConnector? remoteAgents = null;
+        ClaudeCodeAgentConnector? claudeCode = null;
+        IRemoteAgentConnector? externalAgents = null;
         try
         {
-            remoteAgents = role == AgentRole.Orchestrator && tapeOptions.RemoteAgents.Count > 0 ? new RemoteAgentConnector(tapeOptions.RemoteAgents) : null;
+            if (role == AgentRole.Orchestrator)
+            {
+                remoteAgents = tapeOptions.RemoteAgents.Count > 0 ? new RemoteAgentConnector(tapeOptions.RemoteAgents) : null;
+                claudeCode = ClaudeCode(tapeOptions, options);
+                externalAgents = remoteAgents is null && claudeCode is null ? null : new CompositeAgentConnector([remoteAgents, claudeCode]);
+            }
         }
         catch (ArgumentException ex)
         {
+            remoteAgents?.Dispose();
             err.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
             return 1;
         }
 
         using var remoteAgentsLifetime = remoteAgents;
 
-        // Sub-agents run on the orchestrator's resolved provider and model, so they can't drift to another default.
+        // Each task names the provider and model its sub-agent runs on: nothing is inherited from the orchestrator.
         await using var pool = role == AgentRole.Orchestrator
             ? new SubAgentPool(
-                new ProcessSubAgentLauncher(provider.Provider, provider.Model),
+                new ProcessSubAgentLauncher(),
                 store,
                 () => session.Current.Name,
-                SubAgentOptions(tapeOptions),
+                SubAgentOptions(tapeOptions) with { Host = $"{provider.Provider} {provider.Model}" },
                 ConsoleRunObserver.SubAgentLog,
-                remoteAgents)
+                externalAgents)
             : null;
 
         var tools = new TapeTools(session, tapeOptions.AllowCrossSessionQuery, pool is null ? null : new SubAgentTools(pool));
         var runner = new TapeAgentRunner(provider.Agent, session, tools, tapeOptions);
         var observer = new ConsoleRunObserver(showReasoning: tapeOptions.ShowReasoning);
 
-        PrintBanner(err, provider, session, store, tapeOptions, tapeOptions.Ephemeral);
+        PrintBanner(err, provider, session, store, tapeOptions, tapeOptions.Ephemeral, pool, claudeCode);
 
         if (!string.IsNullOrWhiteSpace(settings.Prompt))
         {
@@ -112,6 +120,15 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
         return new SubAgentPoolOptions(
             tapeOptions.MaxSubAgents, tapeOptions.SubAgentReplyMaxChars, idle, ConnectTimeout: idle > startup ? idle : startup);
     }
+
+    /// <summary>
+    /// The built-in Claude Code sub-agent, when <c>TapeAgent:ClaudeCode:Enabled</c> is on and the <c>claude</c> CLI
+    /// (<c>RedStar:Agents:ClaudeCode:CliPath</c>) is found; null otherwise.
+    /// </summary>
+    internal static ClaudeCodeAgentConnector? ClaudeCode(TapeAgentOptions tapeOptions, RedStar.Base.RedStarOptions options) =>
+        tapeOptions.ClaudeCode.Enabled && ClaudeCodeAgentConnector.FindCli(options.Agents.ClaudeCode.CliPath) is { } cli
+            ? new ClaudeCodeAgentConnector(tapeOptions.ClaudeCode, options.Agents.ClaudeCode, cli)
+            : null;
 
     private static async Task<int> RunInteractiveAsync(
         TapeAgentRunner runner, TapeSession session, SubAgentPool? pool, ConsoleRunObserver observer, CancellationToken cancellationToken)
@@ -201,7 +218,8 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
     }
 
     private static void PrintBanner(
-        IAnsiConsole err, ProviderAgent provider, TapeSession session, ITapeStore store, TapeAgentOptions tape, bool ephemeral)
+        IAnsiConsole err, ProviderAgent provider, TapeSession session, ITapeStore store, TapeAgentOptions tape, bool ephemeral,
+        SubAgentPool? pool, ClaudeCodeAgentConnector? claudeCode)
     {
         var where = ephemeral ? "memory (ephemeral)" : store is JsonlTapeStore jsonl ? jsonl.RootDirectory : "?";
         err.MarkupLine(
@@ -211,10 +229,22 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
             $"[grey]tape[/] {Markup.Escape(session.Current.Name)} [grey]in[/] {Markup.Escape(where)} " +
             $"[grey]· budget ~{tape.ContextBudgetTokens} tokens · auto-handoff {(tape.AutoHandoff ? "on" : "off")} · max {tape.MaxStepsPerRun} steps[/]");
         err.MarkupLine(
-            tape.Orchestrate
-                ? $"[grey]orchestrator: delegates over A2A to up to {tape.MaxSubAgents} sub-agents · replies capped at {tape.SubAgentReplyMaxChars} chars" +
-                  (tape.RemoteAgents.Count > 0 ? $" · external agents: {Markup.Escape(string.Join(", ", tape.RemoteAgents.Select(a => a.Name)))}" : "") + "[/]"
+            pool is not null
+                ? $"[grey]orchestrator: delegates to up to {tape.MaxSubAgents} sub-agents, each on the provider and model its task names · " +
+                  $"replies capped at {tape.SubAgentReplyMaxChars} chars" +
+                  (pool.RemoteAgents.Count > 0 ? $" · external agents: {Markup.Escape(string.Join(", ", pool.RemoteAgents.Select(a => a.Name)))}" : "") + "[/]"
                 : "[grey]solo agent (TapeAgent:Orchestrate is off)[/]");
+        if (claudeCode is not null)
+        {
+            var cli = claudeCode.EffectiveOptions;
+            err.MarkupLine(
+                $"[grey]Claude Code sub-agent: {Markup.Escape(cli.CliPath)} · tools {Markup.Escape(string.Join(", ", cli.AllowedTools))} · " +
+                $"in {Markup.Escape(cli.WorkingDirectory)}[/]");
+        }
+        else if (pool is not null && tape.ClaudeCode.Enabled)
+        {
+            err.MarkupLine("[grey]Claude Code sub-agent: off (the claude CLI was not found; see RedStar:Agents:ClaudeCode:CliPath)[/]");
+        }
         if (provider.ModelNote is { Length: > 0 } note)
         {
             err.MarkupLine($"[grey]{Markup.Escape(note)}[/]");

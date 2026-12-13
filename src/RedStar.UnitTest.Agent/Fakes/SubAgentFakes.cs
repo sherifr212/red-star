@@ -88,6 +88,9 @@ internal sealed class InProcessSubAgentLauncher(params ScriptedChatClient[] clie
 
     public List<string> LaunchedTapes { get; } = [];
 
+    /// <summary>The provider and model each launch was asked for, in launch order.</summary>
+    public List<(string Provider, string Model)> LaunchedModels { get; } = [];
+
     public List<TapeSession> Sessions { get; } = [];
 
     public List<InMemoryA2AConnection> Connections { get; } = [];
@@ -99,7 +102,7 @@ internal sealed class InProcessSubAgentLauncher(params ScriptedChatClient[] clie
     /// <summary>The workers' heartbeat interval; null for the production default.</summary>
     public TimeSpan? HeartbeatInterval { get; init; }
 
-    public async Task<ISubAgentConnection> LaunchAsync(string tapeName, CancellationToken cancellationToken)
+    public async Task<ISubAgentConnection> LaunchAsync(string tapeName, string provider, string model, CancellationToken cancellationToken)
     {
         var client = clients[Interlocked.Increment(ref _next) - 1];
         var session = new TapeSession(new InMemoryTapeStore(), tapeName);
@@ -110,6 +113,7 @@ internal sealed class InProcessSubAgentLauncher(params ScriptedChatClient[] clie
         lock (Connections)
         {
             LaunchedTapes.Add(tapeName);
+            LaunchedModels.Add((provider, model));
             Sessions.Add(session);
             Connections.Add(connection);
         }
@@ -178,7 +182,10 @@ internal sealed class ScriptedSubAgentLauncher(Func<ScriptedTurn, Task> script) 
 
     public List<string> LaunchedTapes { get; } = [];
 
-    public async Task<ISubAgentConnection> LaunchAsync(string tapeName, CancellationToken cancellationToken)
+    /// <summary>The provider and model each launch was asked for, in launch order.</summary>
+    public List<(string Provider, string Model)> LaunchedModels { get; } = [];
+
+    public async Task<ISubAgentConnection> LaunchAsync(string tapeName, string provider, string model, CancellationToken cancellationToken)
     {
         var index = Interlocked.Increment(ref _next) - 1;
         var kill = new CancellationTokenSource();
@@ -187,6 +194,7 @@ internal sealed class ScriptedSubAgentLauncher(Func<ScriptedTurn, Task> script) 
         {
             Connections.Add(connection);
             LaunchedTapes.Add(tapeName);
+            LaunchedModels.Add((provider, model));
         }
 
         return connection;
@@ -239,7 +247,7 @@ internal sealed class ScriptedRemoteConnector(Func<ScriptedTurn, Task> script, p
 
     public List<string> Connected { get; } = [];
 
-    public async Task<ISubAgentConnection> ConnectAsync(string name, CancellationToken cancellationToken)
+    public async Task<ISubAgentConnection> ConnectAsync(string name, string model, CancellationToken cancellationToken)
     {
         lock (Connected)
         {

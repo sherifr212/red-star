@@ -38,6 +38,21 @@ internal sealed record SubAgentBrief
     [JsonPropertyName("agent")]
     public string Agent { get; init; } = "";
 
+    /// <summary>
+    /// The provider a local sub-agent runs on (one of the agent's supported providers). Required for a local
+    /// sub-agent; left out for an external agent, which is its own provider. The orchestrator always chooses: a
+    /// sub-agent never silently inherits the orchestrator's provider.
+    /// </summary>
+    [JsonPropertyName("provider")]
+    public string Provider { get; init; } = "";
+
+    /// <summary>
+    /// The model the sub-agent runs on. Required for a local sub-agent and for an agent that takes a model (the
+    /// built-in Claude Code sub-agent); left out for an external A2A agent, which runs its own.
+    /// </summary>
+    [JsonPropertyName("model")]
+    public string Model { get; init; } = "";
+
     /// <summary>Throws when a required field is missing, so a vague delegation fails at the tool call.</summary>
     public void Validate()
     {

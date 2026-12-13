@@ -82,9 +82,9 @@ public sealed partial class SubAgentProcessTests
     public async Task WorkerThatCannotStart_FailsItsItem_WithTheChildsOwnReason()
     {
         await using var model = await FakeModelServer.StartAsync(new ArithmeticScript().AnswerAsync);
-        await using var pool = RealPool(model, AgentBuild.NewTempFolder("tapes"), [], workerModel: "no/such-model");
+        await using var pool = RealPool(model, AgentBuild.NewTempFolder("tapes"), []);
 
-        var reply = Assert.Single((await pool.DelegateAsync([Brief("doomed", "1, 2")]).WaitAsync(Generous)).Replies);
+        var reply = Assert.Single((await pool.DelegateAsync([Brief("doomed", "1, 2") with { Model = "no/such-model" }]).WaitAsync(Generous)).Replies);
 
         Assert.Equal(SubAgentStatuses.Error, reply.Status);
         Assert.Contains("exited before it was ready", reply.Output);
@@ -135,9 +135,9 @@ public sealed partial class SubAgentProcessTests
         Assert.True(await AgentBuild.AllExitAsync(pids, TimeSpan.FromSeconds(20)), "sub-agent processes outlived the REPL");
     }
 
-    private static SubAgentPool RealPool(FakeModelServer model, string tapes, List<string> log, string workerModel = FakeModelServer.ModelId) =>
+    private static SubAgentPool RealPool(FakeModelServer model, string tapes, List<string> log) =>
         new(
-            new ProcessSubAgentLauncher("Kilo", workerModel, AgentBuild.Executable, Environment(model, tapes)),
+            new ProcessSubAgentLauncher(AgentBuild.Executable, Environment(model, tapes)),
             new JsonlTapeStore(tapes),
             () => "main",
             new SubAgentPoolOptions(4, 6000, TimeSpan.FromSeconds(120), ConnectTimeout: TimeSpan.FromSeconds(120)),
@@ -160,6 +160,8 @@ public sealed partial class SubAgentProcessTests
         Objective = "Add the numbers.",
         Context = "numbers: " + numbers,
         OutputContract = "Only the result, as a number.",
+        Provider = "Kilo",
+        Model = FakeModelServer.ModelId,
     };
 
     private static List<int> Pids(List<string> log)

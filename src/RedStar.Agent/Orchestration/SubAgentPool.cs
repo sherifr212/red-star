@@ -29,10 +29,17 @@ internal static class SubAgentStates
 /// <param name="ReplyMaxChars">Longest reply handed to the orchestrator model.</param>
 /// <param name="IdleTimeout">Longest a working sub-agent may go without a progress note or its reply.</param>
 /// <param name="ConnectTimeout">Longest starting or connecting to a sub-agent may take; <see cref="IdleTimeout"/> when null.</param>
-internal sealed record SubAgentPoolOptions(int MaxLive, int ReplyMaxChars, TimeSpan IdleTimeout, TimeSpan? ConnectTimeout = null)
+/// <param name="Providers">The providers a local sub-agent's task may name; null for every provider the agent supports.</param>
+/// <param name="Host">The orchestrator's own provider and model, shown to its model as a point of reference; empty for none.</param>
+internal sealed record SubAgentPoolOptions(
+    int MaxLive, int ReplyMaxChars, TimeSpan IdleTimeout, TimeSpan? ConnectTimeout = null, IReadOnlyList<string>? Providers = null,
+    string Host = "")
 {
     /// <summary>The connect bound in effect.</summary>
     public TimeSpan EffectiveConnectTimeout => ConnectTimeout ?? IdleTimeout;
+
+    /// <summary>The providers in effect.</summary>
+    public IReadOnlyList<string> EffectiveProviders => Providers ?? Configuration.AgentOptionsFactory.SupportedAgents;
 }
 
 /// <summary>One sub-agent reply as handed to the orchestrator model.</summary>
@@ -44,7 +51,10 @@ internal sealed record SubAgentStageResult(IReadOnlyList<SubAgentReply> Replies,
 /// <summary>A sub-agent's current state, for <c>subagent_list</c> and <c>,agents</c>.</summary>
 /// <param name="Tape">A local sub-agent's tape; empty for an external agent.</param>
 /// <param name="Agent">Empty for a local sub-agent, else the external agent's configured name.</param>
-internal sealed record SubAgentInfo(string Id, string Name, string State, int Turns, string Tape, string Agent = "");
+/// <param name="Provider">A local sub-agent's provider; empty for an external agent.</param>
+/// <param name="Model">The model the task named; empty for an A2A agent, which runs its own.</param>
+internal sealed record SubAgentInfo(
+    string Id, string Name, string State, int Turns, string Tape, string Agent = "", string Provider = "", string Model = "");
 
 /// <summary>
 /// The orchestrator's sub-agents: starts (or connects to) them, runs turns on them over A2A, and shuts them down.
@@ -111,7 +121,7 @@ internal sealed class SubAgentPool : IAsyncDisposable
     {
         lock (_lock)
         {
-            return [.. _handles.Select(h => new SubAgentInfo(h.Id, h.Name, h.State, h.Turns, h.Tape, h.Remote))];
+            return [.. _handles.Select(h => new SubAgentInfo(h.Id, h.Name, h.State, h.Turns, h.Tape, h.Remote, h.Provider, h.Model))];
         }
     }
 
@@ -124,6 +134,7 @@ internal sealed class SubAgentPool : IAsyncDisposable
             throw new ArgumentException("'tasks' must contain at least one task.");
         }
 
+        var checkedBriefs = new List<SubAgentBrief>(briefs.Count);
         foreach (var brief in briefs)
         {
             brief.Validate();
@@ -135,7 +146,11 @@ internal sealed class SubAgentPool : IAsyncDisposable
                         ? "None are configured; leave 'agent' out to use a local sub-agent."
                         : $"Configured: {string.Join(", ", RemoteAgents.Select(a => a.Name))}; or leave 'agent' out for a local sub-agent."));
             }
+
+            checkedBriefs.Add(CheckModel(brief));
         }
+
+        briefs = checkedBriefs;
 
         var started = new List<(Handle Handle, SubAgentBrief Brief)>(briefs.Count);
         List<Handle> evicted;
@@ -174,7 +189,12 @@ internal sealed class SubAgentPool : IAsyncDisposable
                 var id = "sa" + number.ToString(CultureInfo.InvariantCulture);
                 var name = string.IsNullOrWhiteSpace(brief.Name) ? id : brief.Name.Trim();
                 var remote = FindRemote(brief.Agent)?.Name ?? "";
-                var handle = new Handle(id, name, remote.Length == 0 ? tape : "", remote) { LastUsed = ++_useClock };
+                var handle = new Handle(id, name, remote.Length == 0 ? tape : "", remote)
+                {
+                    Provider = brief.Provider,
+                    Model = brief.Model,
+                    LastUsed = ++_useClock,
+                };
                 _handles.Add(handle);
                 started.Add((handle, brief with { Name = name }));
             }
@@ -299,8 +319,8 @@ internal sealed class SubAgentPool : IAsyncDisposable
         try
         {
             var connection = handle.Remote.Length == 0
-                ? await _launcher.LaunchAsync(handle.Tape, connect.Token).ConfigureAwait(false)
-                : await _remote!.ConnectAsync(handle.Remote, connect.Token).ConfigureAwait(false);
+                ? await _launcher.LaunchAsync(handle.Tape, handle.Provider, handle.Model, connect.Token).ConfigureAwait(false)
+                : await _remote!.ConnectAsync(handle.Remote, handle.Model, connect.Token).ConfigureAwait(false);
             bool closedMeanwhile;
             lock (_lock)
             {
@@ -334,8 +354,8 @@ internal sealed class SubAgentPool : IAsyncDisposable
         }
 
         _log(handle.Remote.Length == 0
-            ? $"{handle.Id} '{handle.Name}' started{(handle.Connection.ProcessId is { } pid ? $" (pid {pid})" : "")} · tape {handle.Tape}"
-            : $"{handle.Id} '{handle.Name}' connected · external agent {handle.Remote}");
+            ? $"{handle.Id} '{handle.Name}' started{(handle.Connection.ProcessId is { } pid ? $" (pid {pid})" : "")} · {handle.Provider} {handle.Model} · tape {handle.Tape}"
+            : $"{handle.Id} '{handle.Name}' connected · external agent {handle.Remote}{(handle.Model.Length > 0 ? " " + handle.Model : "")}");
         return await RunTurnAsync(handle, brief.Render(_options.ReplyMaxChars), cancellationToken).ConfigureAwait(false);
     }
 
@@ -353,7 +373,7 @@ internal sealed class SubAgentPool : IAsyncDisposable
                 .WithCancellation(idle.Token).ConfigureAwait(false))
             {
                 idle.CancelAfter(_options.IdleTimeout); // every update restarts the inactivity clock
-                var classified = SubAgentUpdate.Classify(update);
+                var classified = connection.Classify(update);
                 switch (classified.Kind)
                 {
                     case SubAgentUpdateKind.Progress when classified.Text.Trim().Length > 0:
@@ -379,6 +399,13 @@ internal sealed class SubAgentPool : IAsyncDisposable
                 handle,
                 $"The sub-agent sent nothing for {_options.IdleTimeout.TotalSeconds:0} seconds and was terminated after {Elapsed(clock)}.");
         }
+        catch (Exception ex) when (connection.TurnFailure(ex) is { } reason)
+        {
+            // Only the turn failed (a Claude Code run that ended in an error, say): the sub-agent takes follow-ups.
+            EndTurn(handle);
+            _log($"{handle.Id} '{handle.Name}' turn failed in {Elapsed(clock)} · {reason}");
+            return Reply(handle, SubAgentStatuses.Error, reason);
+        }
         catch (Exception ex)
         {
             // Transport, protocol and remote errors all fail this one sub-agent, not the orchestrator's turn.
@@ -399,17 +426,22 @@ internal sealed class SubAgentPool : IAsyncDisposable
             truncated = true;
         }
 
+        EndTurn(handle);
+        _log($"{handle.Id} '{handle.Name}' replied in {Elapsed(clock)} · {status} · {output.Length} chars{(truncated ? " (truncated)" : "")}");
+        return Reply(handle, status, output, truncated);
+    }
+
+    /// <summary>Counts a finished turn and makes the sub-agent idle, unless the pool closed it meanwhile.</summary>
+    private void EndTurn(Handle handle)
+    {
         lock (_lock)
         {
             handle.Turns++;
             if (handle.State == SubAgentStates.Working)
             {
-                handle.State = SubAgentStates.Idle; // unless the pool closed it meanwhile
+                handle.State = SubAgentStates.Idle;
             }
         }
-
-        _log($"{handle.Id} '{handle.Name}' replied in {Elapsed(clock)} · {status} · {output.Length} chars{(truncated ? " (truncated)" : "")}");
-        return Reply(handle, status, output, truncated);
     }
 
     /// <summary>The reply text of a turn: its streamed content, its final status text, or both.</summary>
@@ -465,6 +497,50 @@ internal sealed class SubAgentPool : IAsyncDisposable
 
     private static ValueTask ReleaseAsync(Handle handle) =>
         handle.Connection is { } connection && Interlocked.Exchange(ref handle.Released, 1) == 0 ? connection.DisposeAsync() : ValueTask.CompletedTask;
+
+    /// <summary>
+    /// The brief with its provider and model checked against where it goes, and the provider made canonical. The
+    /// orchestrator always chooses: a local sub-agent needs both (it never inherits the orchestrator's), an agent with
+    /// a <see cref="RemoteAgentInfo.ModelHint"/> (Claude Code) needs a model and is its own provider, and an A2A agent
+    /// runs its own model, so naming one there is a mistake worth reporting rather than ignoring.
+    /// </summary>
+    private SubAgentBrief CheckModel(SubAgentBrief brief)
+    {
+        var provider = brief.Provider.Trim();
+        var model = brief.Model.Trim();
+        var providers = _options.EffectiveProviders;
+        var remote = FindRemote(brief.Agent);
+        if (remote is null)
+        {
+            if (provider.Length == 0 || model.Length == 0)
+            {
+                throw new ArgumentException(
+                    $"Task '{brief.Name}': a local sub-agent needs both 'provider' ({string.Join(", ", providers)}) and 'model'. " +
+                    "Choose them for the work item; it does not inherit yours.");
+            }
+
+            var canonical = providers.FirstOrDefault(p => string.Equals(p, provider, StringComparison.OrdinalIgnoreCase))
+                ?? throw new ArgumentException($"Task '{brief.Name}': unknown provider '{provider}'. Use one of: {string.Join(", ", providers)}.");
+            return brief with { Provider = canonical, Model = model };
+        }
+
+        if (remote.ModelHint is { } hint)
+        {
+            if (provider.Length > 0 && !string.Equals(provider, remote.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException($"Task '{brief.Name}': '{remote.Name}' is its own provider; leave 'provider' out and name only the 'model' ({hint}).");
+            }
+
+            return model.Length > 0
+                ? brief with { Provider = "", Model = model }
+                : throw new ArgumentException($"Task '{brief.Name}': '{remote.Name}' needs a 'model': {hint}.");
+        }
+
+        return provider.Length == 0 && model.Length == 0
+            ? brief
+            : throw new ArgumentException(
+                $"Task '{brief.Name}': '{remote.Name}' is an external A2A agent that runs its own model; leave 'provider' and 'model' out.");
+    }
 
     private RemoteAgentInfo? FindRemote(string name) =>
         name.Trim().Length == 0 ? null : RemoteAgents.FirstOrDefault(a => string.Equals(a.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -525,6 +601,12 @@ internal sealed class SubAgentPool : IAsyncDisposable
 
         /// <summary>The external agent's configured name; empty for a local sub-agent.</summary>
         public string Remote { get; } = remote;
+
+        /// <summary>A local sub-agent's provider (canonical name); empty for an external agent.</summary>
+        public string Provider { get; init; } = "";
+
+        /// <summary>The model the task named; empty for an A2A agent.</summary>
+        public string Model { get; init; } = "";
 
         public ISubAgentConnection? Connection { get; set; }
 

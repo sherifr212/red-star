@@ -18,9 +18,9 @@ have a `TypeRegistrar`, for example). Duplicating that small glue is preferred t
 | `Context/` | `ViewAssembler` (`ViewOrigin`, `TapeView`), `TapeProjection` |
 | `Runtime/` | `TapeAgentRunner` (the loop), `TapeSession`, `ProviderAgentBuilder`, `AgentInstructions`, `IRunObserver` |
 | `Tools/` | `TapeTools` (model-callable tools as declarations), `SubAgentTools` (the orchestrator's `subagent_*` tools), `ToolArguments` |
-| `Orchestration/` | `SubAgentBrief`; `SubAgentA2A` (A2A conventions, `SubAgentStatuses`, `SubAgentUpdate.Classify`); `SubAgentWorker` (child side, an A2A `IAgentHandler`) and `SubAgentHost` (its loopback A2A endpoint); `SubAgentPool` (orchestrator side); `ProcessSubAgentLauncher` (`ISubAgentLauncher`, `ISubAgentConnection`); `RemoteAgentConnector` (external A2A agents) |
+| `Orchestration/` | `SubAgentBrief`; `SubAgentA2A` (A2A conventions, `SubAgentStatuses`, `SubAgentUpdate.Classify`); `SubAgentWorker` (child side, an A2A `IAgentHandler`) and `SubAgentHost` (its loopback A2A endpoint); `SubAgentPool` (orchestrator side); `ProcessSubAgentLauncher` (`ISubAgentLauncher`, `ISubAgentConnection`); `RemoteAgentConnector` (external A2A agents); `ClaudeCodeAgentConnector` (the built-in Claude Code sub-agent) and `CompositeAgentConnector` |
 | `Terminal/` | `ConsoleRunObserver` (rendering), `ReplCommands` (`,help`, `,handoff`, `,fork`, ...) |
-| `Configuration/` | `AgentOptionsFactory`, `TapeAgentOptions`, `RemoteAgentOptions` |
+| `Configuration/` | `AgentOptionsFactory`, `TapeAgentOptions`, `RemoteAgentOptions`, `ClaudeCodeSubAgentOptions` |
 | `Commands/` | `AgentCommand` (the default command), `AgentSettings`, `WorkerCommand` (hidden `worker`: a sub-agent process), `WorkerSettings` |
 
 The folder is named `Terminal`, not `Console`: a `RedStar.Agent.Console` namespace would shadow `System.Console`.
@@ -81,8 +81,13 @@ agent from configuration.
   the agent's own text, so `SubAgentStatuses.Normalize` admits only the four known values (anything else is `ok`).
   An agent that streams part of a reply and then fails or asks for input gets its reason or question first,
   then the partial reply under a label (`SubAgentPool.ReplyText`), so the length cap never cuts the reason.
+- **Every task names what its sub-agent runs on.** A local sub-agent's task must name `provider` (one of
+  `SupportedAgents`, matched case-insensitively) and `model`; it never inherits the orchestrator's. A task for the
+  Claude Code sub-agent names only `model` (Claude Code is the provider). A task for an A2A agent names neither,
+  since the agent runs its own model. `SubAgentPool.CheckModel` refuses a stage that breaks this before anything
+  starts; a model that doesn't exist fails only its item, with the worker's own startup error.
 - **Process.** `ProcessSubAgentLauncher` starts `<exe> worker --agent <provider> --model <model>` with the
-  orchestrator's *resolved* provider and model. The tape name goes in `TapeAgent__Session` and a fresh random
+  provider and model the task names. The tape name goes in `TapeAgent__Session` and a fresh random
   token in `REDSTAR_SUBAGENT_TOKEN`; everything else comes from the same configuration and environment.
   - **Hosting.** The worker hosts its `SubAgentWorker` with `SubAgentHost`: Kestrel on loopback port 0, JSON-RPC
     at `/`, and the card at `/.well-known/agent-card.json`. Every request needs the bearer token.
@@ -98,6 +103,20 @@ agent from configuration.
 - **External agents.** `TapeAgent:RemoteAgents` lists A2A agents by `Name` and `Url`. A brief whose `agent`
   names one goes to `RemoteAgentConnector` instead of the launcher: no process, no tape, same brief, same reply
   cap (the pool's backstop is the only cap there) and follow-ups.
+  - **Claude Code, built in.** With `TapeAgent:ClaudeCode:Enabled` (the default) and the `claude` CLI found
+    (`RedStar:Agents:ClaudeCode:CliPath`, on PATH by default), `ClaudeCodeAgentConnector` offers an external agent
+    named `claude-code`. Each sub-agent is one Claude Code session and each turn one `claude --print` run
+    (`--resume` for a follow-up), through RedStar.Base's `ClaudeCodeChatClient` in MAF's `ChatClientAgent`. The
+    reply is the final `result` line's text, since the text deltas include Claude's narration between tool calls.
+    Each `tool_use` is a progress note. A run that ends in a Claude error fails only that turn
+    (`ISubAgentConnection.TurnFailure`). Its tools default to read-only (`Read`, `Grep`, `Glob`), since nobody can
+    approve anything while it works. `CompositeAgentConnector` puts it next to the A2A agents, and a name used
+    twice is a startup error. `ClaudeCode` is not an orchestrator or worker *provider*: `ClaudeCodeChatClient`
+    sends only the latest user message and no tool declarations, so it can't carry the runner's tool loop.
+  - **Why not MAF's harness.** MAF 1.29 has no Claude Code agent: `Microsoft.Agents.AI.Anthropic` is the
+    Messages API, and `Microsoft.Agents.AI.Harness`'s `HarnessAgent` is an in-process agent over an `IChatClient`
+    that runs its own tool loop and chat history (the opposite of "the runner owns the loop" and "the tape is the
+    only history"). Its only delegation, `BackgroundAgents`, isn't released yet. Re-check both when upgrading MAF.
   - **Address checks.** A configured `Url` must be `https` unless it is loopback; that is checked at startup,
     because the very first request (the card) already carries `ApiKey`. Card addresses are checked before
     anything is sent to them: only the URL's host, or `AllowedHosts`, may receive requests, and plain http only
@@ -116,8 +135,8 @@ agent from configuration.
   `SubAgentPoolOptions.ConnectTimeout`: the idle timeout, but at least the launcher's 90s startup allowance plus
   30s (`AgentCommand.SubAgentOptions`). A sub-agent not reached by then fails its item, not the stage.
 - **The brief is the whole starting context.** `subagent_delegate` takes `objective`, `context`,
-  `output_contract` (required: what to reply and in which format), `constraints`, and optionally `agent` (an
-  external agent's name). `SubAgentBrief.Render` turns
+  `output_contract` (required: what to reply and in which format), `constraints`, `provider` and `model` (see
+  above), and optionally `agent` (an external agent's name). `SubAgentBrief.Render` turns
   them into the sub-agent's first user message. Nothing from the orchestrator's tape is sent along.
 - **Only the contracted result comes back.** A reply carries `RunResult.FinalText` and nothing else: no
   reasoning, tool traffic or tape. `SubAgentReplyMaxChars` is enforced twice. The worker asks the model once to
@@ -197,12 +216,17 @@ configuration-only by design. Don't add flags for them; that was an explicit dec
 - `SystemPrompt` (appended to `AgentInstructions`), `ShowReasoning`, `Ephemeral` (in-memory tape).
 - `Orchestrate` (true), `MaxSubAgents` (4), `SubAgentReplyMaxChars` (6000), `SubAgentIdleTimeoutSeconds` (300),
   `RemoteAgents` (`[]`; items `Name`, `Url`, `Description`, `ApiKey`, `AllowedHosts`).
+- `ClaudeCode` (`Enabled` true, `Name` `claude-code`, `Description`, `AllowedTools` (empty = read-only),
+  `PermissionMode`, `WorkingDirectory` (empty = current directory), `MaxBudgetUsd`). There is deliberately no
+  model key: the orchestrator names the model per task. The CLI itself comes from `RedStar:Agents:ClaudeCode`,
+  the section the `redstar` CLI uses; the agent's template carries it too.
 
 Config files: `appsettings.json` is the tracked template. `appsettings.local.sample.json` is the tracked,
 commented reference that users copy to the git-ignored `appsettings.local.json`. **When a key changes, update
 the template and the sample (and your own local file).** A test checks that both tracked files parse and list
 every supported provider, `TapeAgent:DefaultProvider` and the orchestration keys (`RemoteAgents` must be an array,
-empty in both).
+empty in both), and the `TapeAgent:ClaudeCode` and `RedStar:Agents:ClaudeCode` sections (`AllowedTools` empty in
+both: configuration merges arrays by index, so a list in the template would mix with a user's).
 
 ## Providers (`ProviderAgentBuilder`)
 

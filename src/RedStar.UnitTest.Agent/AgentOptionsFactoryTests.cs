@@ -170,7 +170,10 @@ public sealed class AgentOptionsFactoryTests
                 ("TapeAgent:ShowReasoning", "false"), ("TapeAgent:Ephemeral", "true"), ("TapeAgent:Orchestrate", "false"),
                 ("TapeAgent:MaxSubAgents", "2"), ("TapeAgent:SubAgentReplyMaxChars", "1500"), ("TapeAgent:SubAgentIdleTimeoutSeconds", "60"),
                 ("TapeAgent:RemoteAgents:0:Name", "reviewer"), ("TapeAgent:RemoteAgents:0:Url", "https://agents.example.com/reviewer"),
-                ("TapeAgent:RemoteAgents:0:AllowedHosts:0", "api.example.com")),
+                ("TapeAgent:RemoteAgents:0:AllowedHosts:0", "api.example.com"),
+                ("TapeAgent:ClaudeCode:Enabled", "false"), ("TapeAgent:ClaudeCode:Name", "coder"),
+                ("TapeAgent:ClaudeCode:AllowedTools:0", "Read"), ("TapeAgent:ClaudeCode:AllowedTools:1", "Edit"),
+                ("TapeAgent:ClaudeCode:WorkingDirectory", "C:/work"), ("TapeAgent:ClaudeCode:MaxBudgetUsd", "0.5")),
             new AgentOverrides());
 
         Assert.Equal("work", tape.Session);
@@ -184,6 +187,9 @@ public sealed class AgentOptionsFactoryTests
         Assert.Equal(60, tape.SubAgentIdleTimeoutSeconds);
         var remote = Assert.Single(tape.RemoteAgents);
         Assert.Equal(("reviewer", "https://agents.example.com/reviewer", "api.example.com"), (remote.Name, remote.Url, Assert.Single(remote.AllowedHosts)));
+        Assert.False(tape.ClaudeCode.Enabled);
+        Assert.Equal(("coder", "C:/work", 0.5), (tape.ClaudeCode.Name, tape.ClaudeCode.WorkingDirectory, tape.ClaudeCode.MaxBudgetUsd));
+        Assert.Equal(["Read", "Edit"], tape.ClaudeCode.AllowedTools);
     }
 
     [Fact]
@@ -193,6 +199,9 @@ public sealed class AgentOptionsFactoryTests
 
         Assert.True(tape.Orchestrate);
         Assert.Equal(4, tape.MaxSubAgents);
+        Assert.True(tape.ClaudeCode.Enabled); // offered out of the box when the claude CLI is found
+        Assert.Equal("claude-code", tape.ClaudeCode.Name);
+        Assert.Empty(tape.ClaudeCode.AllowedTools); // meaning the read-only default
     }
 
     [Theory]
@@ -229,6 +238,10 @@ public sealed class AgentOptionsFactoryTests
             File.ReadAllText(path), new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true });
         Assert.Equal(System.Text.Json.JsonValueKind.Array, json.RootElement.GetProperty("TapeAgent").GetProperty("RemoteAgents").ValueKind);
         Assert.Empty(tape.RemoteAgents); // examples stay commented out
+        Assert.True(configuration.GetSection("TapeAgent:ClaudeCode:Enabled").Exists(), $"{file} has no TapeAgent:ClaudeCode section");
+        Assert.True(configuration.GetSection("RedStar:Agents:ClaudeCode:CliPath").Exists(), $"{file} has no RedStar:Agents:ClaudeCode section");
+        Assert.True(tape.ClaudeCode.Enabled);
+        Assert.Empty(tape.ClaudeCode.AllowedTools); // a list in the template would merge by index with the user's
     }
 
     private static string AgentProjectDirectory =>

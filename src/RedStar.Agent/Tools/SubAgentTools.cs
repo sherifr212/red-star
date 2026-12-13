@@ -49,7 +49,7 @@ internal sealed partial class SubAgentTools
                     {
                         throw new ArgumentException(
                             "'tasks' is missing or empty. Call it like: {\"tasks\":[{\"name\":\"...\",\"objective\":\"...\"," +
-                            "\"context\":\"...\",\"output_contract\":\"...\"}]} -- one object per work item.");
+                            "\"context\":\"...\",\"output_contract\":\"...\",\"provider\":\"...\",\"model\":\"...\"}]} -- one object per work item.");
                     }
 
                     var briefs = tasks.Select(t => new SubAgentBrief
@@ -60,6 +60,8 @@ internal sealed partial class SubAgentTools
                         OutputContract = t.GetString("output_contract") ?? "",
                         Constraints = t.GetStringList("constraints"),
                         Agent = t.GetString("agent") ?? "",
+                        Provider = t.GetString("provider") ?? "",
+                        Model = t.GetString("model") ?? "",
                     }).ToList();
                     var stage = await _pool.DelegateAsync(briefs, cancellationToken).ConfigureAwait(false);
                     return Replies(stage.Replies, stage.Evicted);
@@ -98,8 +100,13 @@ internal sealed partial class SubAgentTools
                         turns = i.Turns,
                         tape = i.Tape.Length > 0 ? i.Tape : null,
                         agent = i.Agent.Length > 0 ? i.Agent : null,
+                        provider = i.Provider.Length > 0 ? i.Provider : null,
+                        model = i.Model.Length > 0 ? i.Model : null,
                     }),
-                    external_agents = _pool.RemoteAgents.Count == 0 ? null : _pool.RemoteAgents.Select(a => new { name = a.Name, description = a.Description }),
+                    providers = _pool.Options.EffectiveProviders,
+                    external_agents = _pool.RemoteAgents.Count == 0
+                        ? null
+                        : _pool.RemoteAgents.Select(a => new { name = a.Name, description = a.Description, model = a.ModelHint }),
                 });
 
             default:
@@ -174,7 +181,10 @@ internal sealed partial class SubAgentTools
             "has replied. Put independent items in one call; put items that need an earlier result in a later call, " +
             "with that result copied into their context. Each reply contains only what the task's output_contract asks for. " +
             $"At most {_pool.Options.MaxLive} sub-agents may be alive at once (idle ones you have not closed are closed, least " +
-            $"recently used first, to make room); replies are capped at {_pool.Options.ReplyMaxChars} characters." +
+            $"recently used first, to make room); replies are capped at {_pool.Options.ReplyMaxChars} characters. " +
+            "You choose what each sub-agent runs on: a local sub-agent needs 'provider' (one of " +
+            $"{string.Join(", ", _pool.Options.EffectiveProviders)}) and 'model'; it never inherits yours" +
+            (_pool.Options.Host.Length > 0 ? $" (you run on {_pool.Options.Host})" : "") + "." +
             ExternalAgentsNote(),
             """
             {"type":"object","properties":{
@@ -184,7 +194,9 @@ internal sealed partial class SubAgentTools
                 "context":{"type":"string","description":"Everything THIS work item needs and nothing more: facts, inputs, decisions, earlier results -- copied in full. It cannot see your conversation. Do not paste the whole user request when the item is only part of it."},
                 "output_contract":{"type":"string","description":"Exactly what the reply must contain and its format, e.g. \"a JSON array of {file, issue}\" or \"only the final function in one C# code block\". Ask only for what you will use."},
                 "constraints":{"type":"array","items":{"type":"string"},"description":"Rules the work must respect."},
-                "agent":{"type":"string","description":"Name of an external agent to send this item to. Leave out for a new local sub-agent."}},
+                "agent":{"type":"string","description":"Name of an external agent to send this item to. Leave out for a new local sub-agent."},
+                "provider":{"type":"string","description":"The provider a local sub-agent runs on. Required for a local sub-agent; leave out for an external agent."},
+                "model":{"type":"string","description":"The model the sub-agent runs on. Required for a local sub-agent and for an external agent that takes a model (the tool description says which); leave out for any other external agent."}},
                "required":["objective","context","output_contract"]}}},
              "required":["tasks"]}
             """),
@@ -209,14 +221,20 @@ internal sealed partial class SubAgentTools
             {"type":"object","properties":{
               "ids":{"type":"array","items":{"type":"string"}}}}
             """),
-        Declare(List, "List sub-agents with their id, name, state (working, idle, failed, closed) and number of turns.", """{"type":"object","properties":{}}"""),
+        Declare(
+            List,
+            "List sub-agents with their id, name, state (working, idle, failed, closed), number of turns, provider and model, " +
+            "plus the providers and external agents a task may use.",
+            """{"type":"object","properties":{}}"""),
     ];
 
     private string ExternalAgentsNote() =>
         _pool.RemoteAgents.Count == 0
             ? ""
             : " External agents you may name in a task's 'agent': " +
-              string.Join("; ", _pool.RemoteAgents.Select(a => a.Description.Length > 0 ? $"{a.Name} ({a.Description})" : a.Name)) + ".";
+              string.Join("; ", _pool.RemoteAgents.Select(a =>
+                  (a.Description.Length > 0 ? $"{a.Name} ({a.Description})" : a.Name) +
+                  (a.ModelHint is { } hint ? $" -- name its 'model' ({hint}), no 'provider'" : " -- no 'provider' or 'model'"))) + ".";
 
     private static AIFunctionDeclaration Declare(string name, string description, string schema) =>
         AIFunctionFactory.CreateDeclaration(name, description, JsonDocument.Parse(schema).RootElement.Clone());
