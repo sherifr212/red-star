@@ -139,7 +139,8 @@ agent from configuration.
   reply, and the sub-agent stays idle for a follow-up. The pool disposes failed connections too when it is
   disposed, so killed children never leak process handles or clients. Cancelling the orchestrator's turn kills its working
   sub-agents. A sub-agent's state changes only under the pool's lock, and one the pool closed while its turn ran
-  stays closed when that turn ends. `AgentCommand` disposes the pool, closing every live one, when it exits.
+  stays closed when that turn ends. One still connecting when the pool is disposed is released as soon as its
+  connection arrives, and runs no turn. `AgentCommand` disposes the pool, closing every live one, when it exits.
 - **Ids follow tapes.** A sub-agent's id is `sa<n>` for its tape `<parent>__sub__<n>`, and tapes already in the
   store are skipped. So on a resumed session, new ids never reuse ones the orchestrator's tape mentions from
   earlier runs; those sub-agents are gone, and `Find` says so. An `n` whose id this run already uses is skipped

@@ -285,9 +285,12 @@ internal sealed class SubAgentPool : IAsyncDisposable
     }
 
     /// <remarks>
-    /// Connecting (starting a worker, or reading an external agent's card) streams nothing, so the idle clock can't
-    /// bound it; <see cref="SubAgentPoolOptions.EffectiveConnectTimeout"/> does. The A2A clients have no overall
-    /// timeout, and an endpoint that accepts the connection but never answers would otherwise hold the whole stage.
+    /// <para>Connecting (starting a worker, or reading an external agent's card) streams nothing, so the idle clock
+    /// can't bound it; <see cref="SubAgentPoolOptions.EffectiveConnectTimeout"/> does. The A2A clients have no overall
+    /// timeout, and an endpoint that accepts the connection but never answers would otherwise hold the whole stage.</para>
+    /// <para>The connection is stored under the lock, together with a look at the state: a pool disposed while this
+    /// sub-agent was still connecting had no connection to shut down, so the one that arrives late is released here
+    /// rather than left running.</para>
     /// </remarks>
     private async Task<SubAgentReply> StartAndRunAsync(Handle handle, SubAgentBrief brief, CancellationToken cancellationToken)
     {
@@ -295,10 +298,25 @@ internal sealed class SubAgentPool : IAsyncDisposable
         connect.CancelAfter(_options.EffectiveConnectTimeout);
         try
         {
-            handle.Connection = handle.Remote.Length == 0
+            var connection = handle.Remote.Length == 0
                 ? await _launcher.LaunchAsync(handle.Tape, connect.Token).ConfigureAwait(false)
                 : await _remote!.ConnectAsync(handle.Remote, connect.Token).ConfigureAwait(false);
-            handle.Session = await handle.Connection.Agent.CreateSessionAsync(connect.Token).ConfigureAwait(false);
+            bool closedMeanwhile;
+            lock (_lock)
+            {
+                handle.Connection = connection;
+                closedMeanwhile = handle.State == SubAgentStates.Closed;
+            }
+
+            if (closedMeanwhile)
+            {
+                // Disposal found no connection to shut down, so it is released here, before any turn runs on it.
+                await ReleaseAsync(handle).ConfigureAwait(false);
+                _log($"{handle.Id} '{handle.Name}' closed before it started");
+                return Reply(handle, SubAgentStatuses.Error, "The sub-agent was closed before it started (the orchestrator is shutting down).");
+            }
+
+            handle.Session = await connection.Agent.CreateSessionAsync(connect.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

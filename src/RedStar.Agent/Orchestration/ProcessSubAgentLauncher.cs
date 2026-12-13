@@ -176,9 +176,18 @@ internal sealed class ProcessSubAgentLauncher(string provider, string model) : I
         {
             get
             {
+                string exit;
+                try
+                {
+                    exit = _process.HasExited ? $"exit code {_process.ExitCode}" : "still running";
+                }
+                catch (InvalidOperationException)
+                {
+                    exit = "process released"; // disposed already (the pool shut it down); this text is all that's wanted
+                }
+
                 lock (_stderr)
                 {
-                    var exit = _process.HasExited ? $"exit code {_process.ExitCode}" : "still running";
                     return _stderr.Count == 0 ? exit : $"{exit}; stderr: {string.Join(" | ", _stderr)}";
                 }
             }

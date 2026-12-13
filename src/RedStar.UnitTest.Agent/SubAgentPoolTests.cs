@@ -438,6 +438,27 @@ public sealed class SubAgentPoolTests
     }
 
     [Fact]
+    public async Task Dispose_WhileASubAgentIsStillConnecting_ReleasesItWhenItArrives_AndRunsNoTurn()
+    {
+        var turns = 0;
+        var inner = new ScriptedSubAgentLauncher(turn => { Interlocked.Increment(ref turns); return turn.ReplyAsync("x"); });
+        var launcher = new GatedLauncher(inner);
+        var pool = Pool(launcher);
+        var stage = pool.DelegateAsync([Task("late")]);
+        await launcher.Requested.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+        await pool.DisposeAsync(); // nothing to shut down yet: the sub-agent has no connection
+        launcher.Gate.SetResult();
+        var reply = Assert.Single((await stage.WaitAsync(TimeSpan.FromSeconds(20))).Replies);
+
+        Assert.Equal(SubAgentStatuses.Error, reply.Status);
+        Assert.Contains("closed before it started", reply.Output);
+        Assert.True(Assert.Single(inner.Connections).Disposed);
+        Assert.Equal(0, turns);
+        Assert.Equal(SubAgentStates.Closed, Assert.Single(pool.List()).State);
+    }
+
+    [Fact]
     public async Task ExternalAgent_NamedInTheBrief_GetsTheItem_OverA2A_WithNoLocalProcessOrTape()
     {
         var launcher = ScriptedSubAgentLauncher.Echo();
@@ -678,6 +699,21 @@ public sealed class SubAgentPoolTests
         {
             await System.Threading.Tasks.Task.Delay(Timeout.Infinite, cancellationToken);
             throw new InvalidOperationException("unreachable");
+        }
+    }
+
+    /// <summary>Holds each launch at <see cref="Gate"/> until the test opens it, then launches with the inner launcher.</summary>
+    private sealed class GatedLauncher(ISubAgentLauncher inner) : ISubAgentLauncher
+    {
+        public TaskCompletionSource Requested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Gate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<ISubAgentConnection> LaunchAsync(string tapeName, CancellationToken cancellationToken)
+        {
+            Requested.TrySetResult();
+            await Gate.Task.WaitAsync(cancellationToken);
+            return await inner.LaunchAsync(tapeName, cancellationToken);
         }
     }
 
