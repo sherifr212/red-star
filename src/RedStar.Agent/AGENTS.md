@@ -79,6 +79,8 @@ agent from configuration.
   the message from working/completed updates. A plain A2A `Message` reply counts as the whole reply. An agent
   without RedStar metadata is simply `ok`, and `input-required` becomes `input_required`. A `redstar.status` is
   the agent's own text, so `SubAgentStatuses.Normalize` admits only the four known values (anything else is `ok`).
+  An agent that streams part of a reply and then fails or asks for input gets its reason or question first,
+  then the partial reply under a label (`SubAgentPool.ReplyText`), so the length cap never cuts the reason.
 - **Process.** `ProcessSubAgentLauncher` starts `<exe> worker --agent <provider> --model <model>` with the
   orchestrator's *resolved* provider and model. The tape name goes in `TapeAgent__Session` and a fresh random
   token in `REDSTAR_SUBAGENT_TOKEN`; everything else comes from the same configuration and environment.

@@ -143,6 +143,10 @@ internal sealed class ScriptedTurn(int index, int number, string prompt, TaskUpd
     public async Task ProgressAsync(string note) =>
         await updater.StartWorkAsync(SubAgentA2A.AgentMessage(note, updater.ContextId, updater.TaskId), cancellationToken: CancellationToken);
 
+    /// <summary>Streams part of a reply (an artifact) without ending the turn, as some external agents do.</summary>
+    public async Task PartialAsync(string text) =>
+        await updater.AddArtifactAsync([Part.FromText(text)], cancellationToken: CancellationToken);
+
     /// <summary>Ends the turn as a failed A2A task with the reason, the way a worker reports a failed turn.</summary>
     public async Task FailAsync(string reason) =>
         await updater.FailAsync(SubAgentA2A.AgentMessage(reason, updater.ContextId, updater.TaskId), cancellationToken: CancellationToken);

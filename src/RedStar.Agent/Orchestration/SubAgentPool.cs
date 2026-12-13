@@ -373,7 +373,7 @@ internal sealed class SubAgentPool : IAsyncDisposable
         }
 
         var status = final?.Status ?? SubAgentStatuses.Ok;
-        var output = (content.Length > 0 ? content.ToString() : final!.Value.Text).Trim();
+        var output = ReplyText(content.ToString().Trim(), final);
         var truncated = final?.Truncated == true;
         if (output.Length > _options.ReplyMaxChars)
         {
@@ -392,6 +392,26 @@ internal sealed class SubAgentPool : IAsyncDisposable
 
         _log($"{handle.Id} '{handle.Name}' replied in {Elapsed(clock)} · {status} · {output.Length} chars{(truncated ? " (truncated)" : "")}");
         return Reply(handle, status, output, truncated);
+    }
+
+    /// <summary>The reply text of a turn: its streamed content, its final status text, or both.</summary>
+    /// <remarks>
+    /// Content is the reply, and an <c>ok</c> final's text adds nothing to it. But an agent can stream part of a reply
+    /// and then fail or ask for input (a RedStar worker never does; external agents may). Then the final's text is the
+    /// reason or the question, which the orchestrator needs most, so it comes first: the backstop cut at
+    /// <see cref="SubAgentPoolOptions.ReplyMaxChars"/> can only shorten the partial content after it.
+    /// </remarks>
+    private static string ReplyText(string content, SubAgentUpdate? final)
+    {
+        var finalText = final?.Text.Trim() ?? "";
+        if (content.Length == 0)
+        {
+            return finalText;
+        }
+
+        return final is { Status: SubAgentStatuses.Error or SubAgentStatuses.InputRequired } f && finalText.Length > 0
+            ? $"{finalText}\n\n{(f.Status == SubAgentStatuses.Error ? "Partial reply before the failure:" : "Partial reply so far:")}\n{content}"
+            : content;
     }
 
     /// <remarks>

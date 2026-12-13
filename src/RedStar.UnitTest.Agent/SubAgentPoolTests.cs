@@ -216,6 +216,34 @@ public sealed class SubAgentPoolTests
     }
 
     [Fact]
+    public async Task AgentThatFailsAfterAPartialReply_ReportsTheReasonFirst_ThenThePartialReply()
+    {
+        var remote = new ScriptedRemoteConnector(
+            async turn =>
+            {
+                await turn.PartialAsync("half of it");
+                if (turn.Number == 1)
+                {
+                    await turn.FailAsync("quota exceeded");
+                }
+                else
+                {
+                    await turn.AskAsync("Which half?");
+                }
+            },
+            new RemoteAgentInfo("flaky", ""));
+        await using var pool = Pool(ScriptedSubAgentLauncher.Echo(), remote: remote);
+
+        var failed = (await pool.DelegateAsync([Task("a", agent: "flaky")])).Replies[0];
+        var asked = (await pool.FollowUpAsync([("sa1", "again")]))[0];
+
+        Assert.Equal(SubAgentStatuses.Error, failed.Status);
+        Assert.Equal("quota exceeded\n\nPartial reply before the failure:\nhalf of it", failed.Output);
+        Assert.Equal(SubAgentStatuses.InputRequired, asked.Status);
+        Assert.Equal("Which half?\n\nPartial reply so far:\nhalf of it", asked.Output);
+    }
+
+    [Fact]
     public async Task SilentSubAgent_IsKilled_AndReportedFailed()
     {
         var launcher = new ScriptedSubAgentLauncher(Hang);
