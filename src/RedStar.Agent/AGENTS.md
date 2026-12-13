@@ -106,6 +106,9 @@ agent from configuration.
   logs notes as `⇄` markers and never passes them to the orchestrator model. Each streamed update restarts the
   inactivity clock: `SubAgentIdleTimeoutSeconds` bounds silence, not total turn time, so a slow but working
   sub-agent is never cut off. An external agent that streams nothing for that long is dropped the same way.
+  Connecting (starting a worker, reading a card) streams nothing, so it has its own bound,
+  `SubAgentPoolOptions.ConnectTimeout`: the idle timeout, but at least the launcher's 90s startup allowance plus
+  30s (`AgentCommand.SubAgentOptions`). A sub-agent not reached by then fails its item, not the stage.
 - **The brief is the whole starting context.** `subagent_delegate` takes `objective`, `context`,
   `output_contract` (required: what to reply and in which format), `constraints`, and optionally `agent` (an
   external agent's name). `SubAgentBrief.Render` turns

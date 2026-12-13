@@ -207,6 +207,46 @@ public sealed class SubAgentPoolTests
     }
 
     [Fact]
+    public async Task UnreachableExternalAgent_FailsItsItem_AfterTheConnectTimeout_NotTheStage()
+    {
+        // An endpoint that accepts the connection but never answers the card request; the A2A client has no timeout.
+        var remote = new HangingRemoteConnector(new RemoteAgentInfo("stuck", ""));
+        await using var pool = new SubAgentPool(
+            ScriptedSubAgentLauncher.Echo(), new InMemoryTapeStore(), () => "main",
+            new SubAgentPoolOptions(4, 6000, TimeSpan.FromSeconds(10), ConnectTimeout: TimeSpan.FromMilliseconds(300)), remote: remote);
+
+        var replies = (await pool.DelegateAsync([Task("a", agent: "stuck"), Task("b")]).WaitAsync(TimeSpan.FromSeconds(20))).Replies;
+
+        Assert.Equal(SubAgentStatuses.Error, replies[0].Status);
+        Assert.Contains("could not be reached within", replies[0].Output);
+        Assert.Equal((SubAgentStatuses.Ok, "b"), (replies[1].Status, replies[1].Output));
+        Assert.Equal(SubAgentStates.Failed, pool.List()[0].State);
+    }
+
+    [Fact]
+    public async Task LocalSubAgentThatNeverComesUp_FailsAfterTheConnectTimeout()
+    {
+        await using var pool = Pool(new HangingLauncher(), timeout: TimeSpan.FromMilliseconds(300));
+
+        var replies = (await pool.DelegateAsync([Task("a")]).WaitAsync(TimeSpan.FromSeconds(20))).Replies;
+
+        Assert.Equal(SubAgentStatuses.Error, replies[0].Status);
+        Assert.Contains("could not be reached within", replies[0].Output);
+    }
+
+    [Theory]
+    [InlineData(300, 300)] // the idle timeout already covers a worker's startup
+    [InlineData(30, 120)]  // a short idle timeout still leaves time to start (StartupTimeout 90s + 30s for the card)
+    [InlineData(1, 120)]   // and the idle timeout itself never drops below 10s
+    public void AgentCommand_ConnectTimeout_CoversWorkerStartup(int idleSeconds, int expectedConnectSeconds)
+    {
+        var options = RedStar.Agent.Commands.AgentCommand.SubAgentOptions(new TapeAgentOptions { SubAgentIdleTimeoutSeconds = idleSeconds });
+
+        Assert.Equal(TimeSpan.FromSeconds(Math.Max(10, idleSeconds)), options.IdleTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(expectedConnectSeconds), options.EffectiveConnectTimeout);
+    }
+
+    [Fact]
     public async Task ProgressNotes_KeepASlowSubAgentAlive_AndAreLoggedButNeverReturned()
     {
         // Total work (10 x 60ms) is well past the 500ms inactivity limit, but no gap between updates comes close.
@@ -495,6 +535,26 @@ public sealed class SubAgentPoolTests
             [new RemoteAgentOptions { Name = "a", Url = url, ApiKey = "secret" }]));
         Assert.Contains("https", ex.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("secret", ex.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class HangingRemoteConnector(params RemoteAgentInfo[] agents) : IRemoteAgentConnector
+    {
+        public IReadOnlyList<RemoteAgentInfo> Agents { get; } = agents;
+
+        public async Task<ISubAgentConnection> ConnectAsync(string name, CancellationToken cancellationToken)
+        {
+            await System.Threading.Tasks.Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException("unreachable");
+        }
+    }
+
+    private sealed class HangingLauncher : ISubAgentLauncher
+    {
+        public async Task<ISubAgentConnection> LaunchAsync(string tapeName, CancellationToken cancellationToken)
+        {
+            await System.Threading.Tasks.Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException("unreachable");
+        }
     }
 
     [Theory]

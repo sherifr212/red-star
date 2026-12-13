@@ -77,7 +77,8 @@ internal sealed class TapeAgentOptions
     /// <summary>
     /// Longest a working sub-agent may go without sending a progress note (one per step and tool call) or its reply
     /// before it is terminated and reported failed. An inactivity limit, not a total: a slow sub-agent that keeps
-    /// making progress is never cut off, a stuck one is.
+    /// making progress is never cut off, a stuck one is. Starting or connecting to a sub-agent is bounded by the same
+    /// value, but never less than two minutes, since a worker may list models before it listens.
     /// </summary>
     public int SubAgentIdleTimeoutSeconds { get; set; } = 300;
 

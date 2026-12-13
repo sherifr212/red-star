@@ -81,8 +81,7 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
                 new ProcessSubAgentLauncher(provider.Provider, provider.Model),
                 store,
                 () => session.Current.Name,
-                new SubAgentPoolOptions(
-                    tapeOptions.MaxSubAgents, tapeOptions.SubAgentReplyMaxChars, TimeSpan.FromSeconds(Math.Max(10, tapeOptions.SubAgentIdleTimeoutSeconds))),
+                SubAgentOptions(tapeOptions),
                 ConsoleRunObserver.SubAgentLog,
                 remoteAgents)
             : null;
@@ -99,6 +98,19 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
         }
 
         return await RunInteractiveAsync(runner, session, pool, observer, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The pool's limits from configuration. Connecting gets at least <see cref="ProcessSubAgentLauncher.StartupTimeout"/>
+    /// plus a margin for reading the card, because a worker may list models before it listens, which is slower than
+    /// the silence a short idle timeout is meant to catch.
+    /// </summary>
+    internal static SubAgentPoolOptions SubAgentOptions(TapeAgentOptions tapeOptions)
+    {
+        var idle = TimeSpan.FromSeconds(Math.Max(10, tapeOptions.SubAgentIdleTimeoutSeconds));
+        var startup = ProcessSubAgentLauncher.StartupTimeout + TimeSpan.FromSeconds(30);
+        return new SubAgentPoolOptions(
+            tapeOptions.MaxSubAgents, tapeOptions.SubAgentReplyMaxChars, idle, ConnectTimeout: idle > startup ? idle : startup);
     }
 
     private static async Task<int> RunInteractiveAsync(

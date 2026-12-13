@@ -28,7 +28,12 @@ internal static class SubAgentStates
 /// <param name="MaxLive">Most sub-agents alive (working or idle) at once.</param>
 /// <param name="ReplyMaxChars">Longest reply handed to the orchestrator model.</param>
 /// <param name="IdleTimeout">Longest a working sub-agent may go without a progress note or its reply.</param>
-internal sealed record SubAgentPoolOptions(int MaxLive, int ReplyMaxChars, TimeSpan IdleTimeout);
+/// <param name="ConnectTimeout">Longest starting or connecting to a sub-agent may take; <see cref="IdleTimeout"/> when null.</param>
+internal sealed record SubAgentPoolOptions(int MaxLive, int ReplyMaxChars, TimeSpan IdleTimeout, TimeSpan? ConnectTimeout = null)
+{
+    /// <summary>The connect bound in effect.</summary>
+    public TimeSpan EffectiveConnectTimeout => ConnectTimeout ?? IdleTimeout;
+}
 
 /// <summary>One sub-agent reply as handed to the orchestrator model.</summary>
 internal sealed record SubAgentReply(string Id, string Name, string Status, string Output, bool Truncated = false);
@@ -270,19 +275,30 @@ internal sealed class SubAgentPool : IAsyncDisposable
         await Task.WhenAll(failed.Select(h => ReleaseAsync(h).AsTask())).ConfigureAwait(false); // killed already; free handles and clients
     }
 
+    /// <remarks>
+    /// Connecting (starting a worker, or reading an external agent's card) streams nothing, so the idle clock can't
+    /// bound it; <see cref="SubAgentPoolOptions.EffectiveConnectTimeout"/> does. The A2A clients have no overall
+    /// timeout, and an endpoint that accepts the connection but never answers would otherwise hold the whole stage.
+    /// </remarks>
     private async Task<SubAgentReply> StartAndRunAsync(Handle handle, SubAgentBrief brief, CancellationToken cancellationToken)
     {
+        using var connect = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        connect.CancelAfter(_options.EffectiveConnectTimeout);
         try
         {
             handle.Connection = handle.Remote.Length == 0
-                ? await _launcher.LaunchAsync(handle.Tape, cancellationToken).ConfigureAwait(false)
-                : await _remote!.ConnectAsync(handle.Remote, cancellationToken).ConfigureAwait(false);
-            handle.Session = await handle.Connection.Agent.CreateSessionAsync(cancellationToken).ConfigureAwait(false);
+                ? await _launcher.LaunchAsync(handle.Tape, connect.Token).ConfigureAwait(false)
+                : await _remote!.ConnectAsync(handle.Remote, connect.Token).ConfigureAwait(false);
+            handle.Session = await handle.Connection.Agent.CreateSessionAsync(connect.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             Fail(handle, "cancelled");
             throw;
+        }
+        catch (OperationCanceledException) when (connect.IsCancellationRequested)
+        {
+            return Fail(handle, $"The sub-agent could not be reached within {_options.EffectiveConnectTimeout.TotalSeconds:0} seconds.");
         }
         catch (Exception ex)
         {

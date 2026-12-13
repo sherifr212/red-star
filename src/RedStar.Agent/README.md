@@ -58,7 +58,8 @@ With `TapeAgent:Orchestrate` on (the default), the agent you talk to never does 
    out of steps is asked for a best-effort partial reply.
 6. While a sub-agent works it sends progress notes (each step, and each tool it calls), shown as `⇄` lines. One that
    stays silent for `SubAgentIdleTimeoutSeconds`, or crashes, is killed and reported as failed, and the rest of the
-   stage carries on.
+   stage carries on. The same goes for one that can't be started or reached within that time (at least two
+   minutes).
 7. When the work is done, the orchestrator answers you with the assembled results. With `-p` and stdout redirected
    to a file, only that final answer goes to stdout; the orchestrator's interim remarks go to stderr.
 
