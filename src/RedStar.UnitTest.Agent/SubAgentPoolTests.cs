@@ -154,6 +154,28 @@ public sealed class SubAgentPoolTests
     }
 
     [Fact]
+    public async Task Delegate_RefusedOnAnInvalidTapeName_ChangesNothing_AndExternalAgentsNeedNoTapeName()
+    {
+        var parent = "main";
+        var launcher = ScriptedSubAgentLauncher.Echo();
+        var remote = new ScriptedRemoteConnector(turn => turn.ReplyAsync("remote"), new RemoteAgentInfo("reviewer", ""));
+        await using var pool = new SubAgentPool(
+            launcher, new InMemoryTapeStore(), () => parent, new SubAgentPoolOptions(3, 6000, TimeSpan.FromSeconds(10)), remote: remote);
+        await pool.DelegateAsync([Task("a"), Task("b")]);
+
+        parent = new string('p', 113); // "<parent>__sub__3" is 121 chars, one over the tape-name limit
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => pool.DelegateAsync([Task("remote", agent: "reviewer"), Task("local")]));
+
+        Assert.Contains("Invalid tape name", ex.Message);
+        Assert.Equal([("sa1", SubAgentStates.Idle), ("sa2", SubAgentStates.Idle)], pool.List().Select(i => (i.Id, i.State)));
+        Assert.All(launcher.Connections, c => Assert.False(c.Disposed)); // no idle sub-agent was closed for the refused stage
+        Assert.Equal(["sa1", "sa2"], await pool.CloseAsync([])); // nothing is left stuck "working"
+
+        var stage = await pool.DelegateAsync([Task("remote", agent: "reviewer")]);
+        Assert.Equal(("sa3", SubAgentStatuses.Ok), (stage.Replies[0].Id, stage.Replies[0].Status));
+    }
+
+    [Fact]
     public async Task Delegate_WithoutAnOutputContract_FailsBeforeAnythingStarts()
     {
         var launcher = ScriptedSubAgentLauncher.Echo();

@@ -137,7 +137,9 @@ agent from configuration.
 - **Ids follow tapes.** A sub-agent's id is `sa<n>` for its tape `<parent>__sub__<n>`, and tapes already in the
   store are skipped. So on a resumed session, new ids never reuse ones the orchestrator's tape mentions from
   earlier runs; those sub-agents are gone, and `Find` says so. An `n` whose id this run already uses is skipped
-  too, which matters after `,fork` changes the parent name.
+  too, which matters after `,fork` changes the parent name. Every item's tape is picked and checked before the pool changes, so a
+  stage refused on a tape name over the 120-char limit leaves no half-started sub-agents. An external agent takes
+  only the id, so its name never has to be a valid tape name.
 - **One level deep.** `WorkerCommand` always runs `AgentRole.SubAgent` with tape tools only, whatever
   `Orchestrate` says. A sub-agent never delegates further.
 - **Recorded as ordinary tool calls.** Delegations, follow-ups and replies sit on the orchestrator's tape as

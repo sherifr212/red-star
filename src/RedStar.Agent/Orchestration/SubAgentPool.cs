@@ -149,6 +149,15 @@ internal sealed class SubAgentPool : IAsyncDisposable
                     "Delegate fewer tasks at once.");
             }
 
+            // Every check that can throw runs before the pool changes: a stage refused half-way through would
+            // otherwise leave registered sub-agents stuck "working" that never start, and idle ones marked closed
+            // that are never shut down.
+            var reserved = new List<(string Tape, int Number)>(briefs.Count);
+            foreach (var brief in briefs)
+            {
+                reserved.Add(AllocateTape(reserved, isLocal: FindRemote(brief.Agent) is null));
+            }
+
             var live = _handles.Count(h => h.IsLive);
             evicted = [.. _handles
                 .Where(h => h.State == SubAgentStates.Idle)
@@ -159,9 +168,9 @@ internal sealed class SubAgentPool : IAsyncDisposable
                 handle.State = SubAgentStates.Closed; // reserved now, shut down below
             }
 
-            foreach (var brief in briefs)
+            foreach (var (brief, (tape, number)) in briefs.Zip(reserved))
             {
-                var (tape, number) = AllocateTape();
+                _allocatedTapes.Add(tape);
                 var id = "sa" + number.ToString(CultureInfo.InvariantCulture);
                 var name = string.IsNullOrWhiteSpace(brief.Name) ? id : brief.Name.Trim();
                 var remote = FindRemote(brief.Agent)?.Name ?? "";
@@ -422,8 +431,12 @@ internal sealed class SubAgentPool : IAsyncDisposable
     /// <summary>
     /// The first free <c>&lt;parent&gt;__sub__&lt;n&gt;</c>: never one in the store, never one already handed out, and
     /// never an <c>n</c> whose id <c>sa&lt;n&gt;</c> this run already uses (after <c>,fork</c> the parent name changes).
+    /// Nothing is recorded: the caller adds the tape to <see cref="_allocatedTapes"/> once the whole stage is accepted.
     /// </summary>
-    private (string Tape, int Number) AllocateTape()
+    /// <param name="reserved">Tapes already picked for earlier items of the same stage.</param>
+    /// <param name="isLocal">Whether a worker will record to the tape. Only then must the name be a valid tape name;
+    /// an external agent takes just the id, so a long parent name never blocks it.</param>
+    private (string Tape, int Number) AllocateTape(IReadOnlyCollection<(string Tape, int Number)> reserved, bool isLocal)
     {
         var parent = _parentTapeName();
         var existing = _store.ListTapes().ToHashSet(StringComparer.Ordinal);
@@ -431,9 +444,16 @@ internal sealed class SubAgentPool : IAsyncDisposable
         for (var n = 1; ; n++)
         {
             var name = parent + SubTapeSeparator + n.ToString(CultureInfo.InvariantCulture);
-            if (!existing.Contains(name) && !usedIds.Contains("sa" + n.ToString(CultureInfo.InvariantCulture)) && _allocatedTapes.Add(name))
+            if (!existing.Contains(name)
+                && !usedIds.Contains("sa" + n.ToString(CultureInfo.InvariantCulture))
+                && !_allocatedTapes.Contains(name)
+                && !reserved.Any(r => r.Number == n))
             {
-                TapeNames.Validate(name);
+                if (isLocal)
+                {
+                    TapeNames.Validate(name);
+                }
+
                 return (name, n);
             }
         }
