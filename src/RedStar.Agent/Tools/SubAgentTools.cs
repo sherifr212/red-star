@@ -115,7 +115,8 @@ internal sealed partial class SubAgentTools
     /// <remarks>
     /// A reply can't break out of its block: a <c>&lt;result</c> or <c>&lt;/result</c> tag inside it (a sub-agent
     /// quoting markup, or an external agent trying to forge another sub-agent's reply) has its <c>&lt;</c> written as
-    /// <c>&amp;lt;</c>; all other text is left verbatim. The name, which the model chose, is kept to one attribute
+    /// <c>&amp;lt;</c>; all other text is left verbatim. The name, which the model chose, and the status, which
+    /// <see cref="SubAgentStatuses.Normalize"/> already limits to the known values, are each kept to one attribute
     /// on one line.
     /// </remarks>
     internal static ToolOutcome Replies(IReadOnlyList<SubAgentReply> replies, IReadOnlyList<string> evicted)
@@ -125,7 +126,7 @@ internal sealed partial class SubAgentTools
         {
             text.Append("<result id=\"").Append(reply.Id)
                 .Append("\" name=\"").Append(AttributeText(reply.Name))
-                .Append("\" status=\"").Append(reply.Status).Append('"');
+                .Append("\" status=\"").Append(AttributeText(reply.Status)).Append('"');
             if (reply.Truncated)
             {
                 text.Append(" truncated=\"true\"");

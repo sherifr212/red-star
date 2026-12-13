@@ -77,7 +77,8 @@ agent from configuration.
   `redstar.status`/`redstar.truncated` metadata) or `failed` (the reason as the status message).
   `SubAgentUpdate.Classify` maps any agent's events. It reads status text from the raw event, because MAF drops
   the message from working/completed updates. A plain A2A `Message` reply counts as the whole reply. An agent
-  without RedStar metadata is simply `ok`, and `input-required` becomes `input_required`.
+  without RedStar metadata is simply `ok`, and `input-required` becomes `input_required`. A `redstar.status` is
+  the agent's own text, so `SubAgentStatuses.Normalize` admits only the four known values (anything else is `ok`).
 - **Process.** `ProcessSubAgentLauncher` starts `<exe> worker --agent <provider> --model <model>` with the
   orchestrator's *resolved* provider and model. The tape name goes in `TapeAgent__Session` and a fresh random
   token in `REDSTAR_SUBAGENT_TOKEN`; everything else comes from the same configuration and environment.
@@ -123,7 +124,8 @@ agent from configuration.
   gets one request for a best-effort reply (`RenderStepLimit`), returned with status `step_limit`.
 - **Replies reach the model as tagged text.** `SubAgentTools.Replies` renders `<result id name status>` blocks
   with the reply verbatim, not JSON, so code and multi-line replies aren't escaped onto one line. Only a
-  `<result`/`</result` tag inside a reply is escaped (`&lt;`), so no reply can close its block or forge another. The tool result
+  `<result`/`</result` tag inside a reply is escaped (`&lt;`), and the name and status are each kept to one
+  attribute, so no reply can close its block or forge another. The tool result
   is an error only when every item failed.
 - **Parallel vs serial.** One `subagent_delegate` or `subagent_follow_up` call runs all its items concurrently
   and returns when every one has replied, so successive calls are serial stages.

@@ -20,6 +20,24 @@ internal static class SubAgentStatuses
 
     /// <summary>An external agent asked for more input (A2A <c>input-required</c>); the reply is its question.</summary>
     public const string InputRequired = "input_required";
+
+    /// <summary>
+    /// The known status <paramref name="status"/> names (case-insensitively), or <paramref name="fallback"/>.
+    /// </summary>
+    /// <remarks>
+    /// A status from an agent's metadata is the agent's own text. Only the four known values ever reach the
+    /// orchestrator model: an unknown one could carry markup into the reply's tag (forging another sub-agent's
+    /// result) or slip past the checks that compare against these constants.
+    /// </remarks>
+    public static string Normalize(string? status, string fallback = Ok) =>
+        status?.Trim().ToLowerInvariant() switch
+        {
+            Ok => Ok,
+            StepLimit => StepLimit,
+            Error => Error,
+            InputRequired => InputRequired,
+            _ => fallback,
+        };
 }
 
 /// <summary>
@@ -118,7 +136,7 @@ internal readonly record struct SubAgentUpdate(SubAgentUpdateKind Kind, string T
     {
         TaskState.Submitted or TaskState.Working or TaskState.Unspecified => new(SubAgentUpdateKind.Progress, text),
         TaskState.Completed => new(
-            SubAgentUpdateKind.Final, text, ReadString(update, SubAgentA2A.StatusKey) ?? SubAgentStatuses.Ok, ReadBool(update, SubAgentA2A.TruncatedKey)),
+            SubAgentUpdateKind.Final, text, SubAgentStatuses.Normalize(ReadString(update, SubAgentA2A.StatusKey)), ReadBool(update, SubAgentA2A.TruncatedKey)),
         TaskState.InputRequired or TaskState.AuthRequired => new(
             SubAgentUpdateKind.Final, text.Length > 0 ? text : $"The agent needs more input ({state}).", SubAgentStatuses.InputRequired),
         _ => new(SubAgentUpdateKind.Final, text.Length > 0 ? text : $"The agent ended its task as {state}.", SubAgentStatuses.Error),
