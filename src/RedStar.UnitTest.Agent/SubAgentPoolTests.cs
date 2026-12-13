@@ -395,6 +395,21 @@ public sealed class SubAgentPoolTests
     }
 
     [Fact]
+    public async Task Dispose_DuringATurn_LeavesTheSubAgentClosed_WhenItsTurnEndsLater()
+    {
+        var launcher = new ScriptedSubAgentLauncher(Hang);
+        var pool = Pool(launcher);
+        var stage = pool.DelegateAsync([Task("slow")]);
+        await launcher.WaitForLaunchesAsync(1);
+
+        await pool.DisposeAsync(); // shuts the working sub-agent down, which ends its turn with an error
+        var reply = Assert.Single((await stage.WaitAsync(TimeSpan.FromSeconds(20))).Replies);
+
+        Assert.Equal(SubAgentStatuses.Error, reply.Status);
+        Assert.Equal(SubAgentStates.Closed, Assert.Single(pool.List()).State); // not flipped back to failed (or idle)
+    }
+
+    [Fact]
     public async Task ExternalAgent_NamedInTheBrief_GetsTheItem_OverA2A_WithNoLocalProcessOrTape()
     {
         var launcher = ScriptedSubAgentLauncher.Echo();

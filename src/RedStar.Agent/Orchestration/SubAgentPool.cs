@@ -323,8 +323,7 @@ internal sealed class SubAgentPool : IAsyncDisposable
 
     private async Task<SubAgentReply> RunTurnAsync(Handle handle, string message, CancellationToken cancellationToken)
     {
-        var connection = handle.Connection!;
-        handle.State = SubAgentStates.Working;
+        var connection = handle.Connection!; // the handle is already working: new ones start so, FollowUpAsync sets it
         var clock = Stopwatch.StartNew();
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         idle.CancelAfter(_options.IdleTimeout);
@@ -382,23 +381,41 @@ internal sealed class SubAgentPool : IAsyncDisposable
             truncated = true;
         }
 
-        handle.Turns++;
-        handle.State = SubAgentStates.Idle;
+        lock (_lock)
+        {
+            handle.Turns++;
+            if (handle.State == SubAgentStates.Working)
+            {
+                handle.State = SubAgentStates.Idle; // unless the pool closed it meanwhile
+            }
+        }
+
         _log($"{handle.Id} '{handle.Name}' replied in {Elapsed(clock)} · {status} · {output.Length} chars{(truncated ? " (truncated)" : "")}");
         return Reply(handle, status, output, truncated);
     }
 
+    /// <remarks>
+    /// A sub-agent the pool closed while its turn ran (disposal, or an eviction) stays closed: its turn then ends
+    /// with an error, and reporting it failed would make the pool's disposal look like a crash.
+    /// </remarks>
     private SubAgentReply Fail(Handle handle, string reason)
     {
-        handle.State = SubAgentStates.Failed;
+        lock (_lock)
+        {
+            if (handle.State != SubAgentStates.Closed)
+            {
+                handle.State = SubAgentStates.Failed;
+            }
+        }
+
         handle.Connection?.Kill();
         _log($"{handle.Id} '{handle.Name}' failed · {reason}");
         return Reply(handle, SubAgentStatuses.Error, reason);
     }
 
+    /// <summary>Releases a handle every caller has already marked <see cref="SubAgentStates.Closed"/> under the lock.</summary>
     private async Task ShutdownAsync(Handle handle, string? why = null)
     {
-        handle.State = SubAgentStates.Closed;
         if (handle.Connection is null)
         {
             return;
@@ -478,8 +495,10 @@ internal sealed class SubAgentPool : IAsyncDisposable
 
         public AgentSession? Session { get; set; }
 
+        /// <summary>Read and written only under the pool's lock: parallel turns, closing and disposal all change it.</summary>
         public string State { get; set; } = SubAgentStates.Working;
 
+        /// <summary>Under the pool's lock, like <see cref="State"/>.</summary>
         public int Turns { get; set; }
 
         /// <summary>A logical clock: higher = used more recently. Picks which idle sub-agents to close first.</summary>
