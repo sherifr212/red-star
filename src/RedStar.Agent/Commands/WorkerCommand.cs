@@ -67,7 +67,10 @@ internal sealed class WorkerCommand(ProviderAgentBuilder providerAgentBuilder) :
             var provider = await providerAgentBuilder.BuildAsync(options, instructions, CancellationToken.None).ConfigureAwait(false);
 
             var runner = new TapeAgentRunner(provider.Agent, session, tools, tapeOptions);
-            var worker = new SubAgentWorker(runner, tapeOptions.SubAgentReplyMaxChars);
+            var worker = new SubAgentWorker(
+                runner,
+                tapeOptions.SubAgentReplyMaxChars,
+                SubAgentWorker.HeartbeatFor(TimeSpan.FromSeconds(Math.Max(10, tapeOptions.SubAgentIdleTimeoutSeconds))));
             await using var host = await SubAgentHost.StartAsync(
                 worker,
                 new SubAgentCardInfo($"redstar sub-agent {session.Current.Name}", $"A RedStar tape agent on {provider.Provider} {provider.Model}."),

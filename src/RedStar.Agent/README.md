@@ -56,7 +56,8 @@ With `TapeAgent:Orchestrate` on (the default), the agent you talk to never does 
    that question, from its own context) or end it with `subagent_close`. At most `MaxSubAgents` may be alive at
    once; when more are needed, the least recently used idle ones are closed to make room. A sub-agent that runs
    out of steps is asked for a best-effort partial reply.
-6. While a sub-agent works it sends progress notes (each step, and each tool it calls), shown as `⇄` lines. One that
+6. While a sub-agent works it sends progress notes (each step, and each tool it calls), shown as `⇄` lines, plus a
+   silent heartbeat, so a long model call doesn't count as silence. One that
    stays silent for `SubAgentIdleTimeoutSeconds`, or crashes, is killed and reported as failed, and the rest of the
    stage carries on. The same goes for one that can't be started or reached within that time (at least two
    minutes).

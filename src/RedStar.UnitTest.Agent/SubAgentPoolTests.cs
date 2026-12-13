@@ -246,6 +246,42 @@ public sealed class SubAgentPoolTests
         Assert.Equal(TimeSpan.FromSeconds(expectedConnectSeconds), options.EffectiveConnectTimeout);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Heartbeat_KeepsAWorkerAliveThroughOneLongModelCall(bool heartbeat)
+    {
+        // One model call (1.5s) far longer than the 600ms idle timeout and no steps or tools in between: only the
+        // heartbeat (every 100ms) is sent. Without it (the 30s default) the same worker is killed as silent.
+        var model = new ScriptedChatClient(ScriptedChatClient.Text("thought long")) { Delay = TimeSpan.FromMilliseconds(1500) };
+        var launcher = new InProcessSubAgentLauncher(model) { HeartbeatInterval = heartbeat ? TimeSpan.FromMilliseconds(100) : null };
+        var log = new List<string>();
+        await using var pool = Pool(launcher, timeout: TimeSpan.FromMilliseconds(600), log: log);
+
+        var reply = (await pool.DelegateAsync([Task("think")]).WaitAsync(TimeSpan.FromSeconds(20))).Replies[0];
+
+        if (heartbeat)
+        {
+            Assert.Equal((SubAgentStatuses.Ok, "thought long"), (reply.Status, reply.Output));
+            // Heartbeats are never logged: only lifecycle lines, no blank progress notes.
+            Assert.All(log, l => Assert.Matches(@"' (started|replied in|closed)", l));
+        }
+        else
+        {
+            Assert.Equal(SubAgentStatuses.Error, reply.Status);
+            Assert.Contains("sent nothing for", reply.Output);
+        }
+    }
+
+    [Theory]
+    [InlineData(300, 30)] // capped
+    [InlineData(60, 20)]  // a third of the idle timeout
+    [InlineData(10, 3.333)]
+    public void HeartbeatInterval_IsAThirdOfTheIdleTimeout_AtMostThirtySeconds(int idleSeconds, double expectedSeconds)
+    {
+        Assert.Equal(expectedSeconds, SubAgentWorker.HeartbeatFor(TimeSpan.FromSeconds(idleSeconds)).TotalSeconds, precision: 3);
+    }
+
     [Fact]
     public async Task ProgressNotes_KeepASlowSubAgentAlive_AndAreLoggedButNeverReturned()
     {

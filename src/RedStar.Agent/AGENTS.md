@@ -105,7 +105,10 @@ agent from configuration.
   name, never tool arguments or results, through a channel so the runner never blocks on the network. The pool
   logs notes as `⇄` markers and never passes them to the orchestrator model. Each streamed update restarts the
   inactivity clock: `SubAgentIdleTimeoutSeconds` bounds silence, not total turn time, so a slow but working
-  sub-agent is never cut off. An external agent that streams nothing for that long is dropped the same way.
+  sub-agent is never cut off. Notes only go out per step and tool, so a worker also sends a **heartbeat** (an empty
+  `working` status, never logged) every `SubAgentWorker.HeartbeatFor(idle)`, a third of the idle timeout and at
+  most 30s; otherwise one long model call would look like a hang. An external agent that streams nothing for that
+  long is dropped the same way.
   Connecting (starting a worker, reading a card) streams nothing, so it has its own bound,
   `SubAgentPoolOptions.ConnectTimeout`: the idle timeout, but at least the launcher's 90s startup allowance plus
   30s (`AgentCommand.SubAgentOptions`). A sub-agent not reached by then fails its item, not the stage.

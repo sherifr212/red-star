@@ -96,6 +96,9 @@ internal sealed class InProcessSubAgentLauncher(params ScriptedChatClient[] clie
 
     public int MaxStepsPerRun { get; init; } = 24;
 
+    /// <summary>The workers' heartbeat interval; null for the production default.</summary>
+    public TimeSpan? HeartbeatInterval { get; init; }
+
     public async Task<ISubAgentConnection> LaunchAsync(string tapeName, CancellationToken cancellationToken)
     {
         var client = clients[Interlocked.Increment(ref _next) - 1];
@@ -103,7 +106,7 @@ internal sealed class InProcessSubAgentLauncher(params ScriptedChatClient[] clie
         var agent = client.AsAIAgent(new ChatClientAgentOptions { ChatOptions = new ChatOptions { Instructions = "sub-agent" } });
         var runner = new TapeAgentRunner(
             agent, session, new TapeTools(session, allowCrossSession: false), new TapeAgentOptions { MaxStepsPerRun = MaxStepsPerRun });
-        var connection = await InMemoryA2AConnection.StartAsync(new SubAgentWorker(runner, ReplyMaxChars), tapeName);
+        var connection = await InMemoryA2AConnection.StartAsync(new SubAgentWorker(runner, ReplyMaxChars, HeartbeatInterval), tapeName);
         lock (Connections)
         {
             LaunchedTapes.Add(tapeName);

@@ -32,17 +32,41 @@ internal sealed record SubAgentTurnResult(string Status, string Text, bool Trunc
 /// </remarks>
 internal sealed class SubAgentWorker : IAgentHandler
 {
+    /// <summary>The longest gap between heartbeats, whatever the idle timeout.</summary>
+    public static readonly TimeSpan MaxHeartbeatInterval = TimeSpan.FromSeconds(30);
+
     private readonly TapeAgentRunner _runner;
     private readonly int _replyMaxChars;
+    private readonly TimeSpan _heartbeat;
     private readonly SemaphoreSlim _turnGate = new(1, 1);
     private readonly Lock _lock = new();
     private string? _contextId;
 
-    public SubAgentWorker(TapeAgentRunner runner, int replyMaxChars)
+    /// <param name="runner">Runs the turns on this sub-agent's tape.</param>
+    /// <param name="replyMaxChars">The reply-size limit.</param>
+    /// <param name="heartbeatInterval">How often a running turn tells the orchestrator it is alive; see
+    /// <see cref="HeartbeatFor"/>. Defaults to <see cref="MaxHeartbeatInterval"/>.</param>
+    public SubAgentWorker(TapeAgentRunner runner, int replyMaxChars, TimeSpan? heartbeatInterval = null)
     {
         ArgumentNullException.ThrowIfNull(runner);
         _runner = runner;
         _replyMaxChars = Math.Max(200, replyMaxChars);
+        _heartbeat = heartbeatInterval is { } interval && interval > TimeSpan.Zero ? interval : MaxHeartbeatInterval;
+    }
+
+    /// <summary>
+    /// The heartbeat interval for an orchestrator idle timeout: a third of it, so two beats can be lost before the
+    /// orchestrator gives up, and never more than <see cref="MaxHeartbeatInterval"/>.
+    /// </summary>
+    /// <remarks>
+    /// Progress notes only go out when a step starts or a tool is called, so without a heartbeat one long model call
+    /// (a reasoning model thinking for minutes) is indistinguishable from a hung worker and gets killed while working.
+    /// The worker reads the same <c>TapeAgent:SubAgentIdleTimeoutSeconds</c> as its orchestrator.
+    /// </remarks>
+    public static TimeSpan HeartbeatFor(TimeSpan idleTimeout)
+    {
+        var third = idleTimeout / 3;
+        return third < MaxHeartbeatInterval ? third : MaxHeartbeatInterval;
     }
 
     public async Task ExecuteAsync(RequestContext context, AgentEventQueue eventQueue, CancellationToken cancellationToken)
@@ -80,7 +104,7 @@ internal sealed class SubAgentWorker : IAgentHandler
         try
         {
             await updater.StartWorkAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-            var progress = new ProgressObserver(updater, context.ContextId, context.TaskId);
+            var progress = new ProgressObserver(updater, context.ContextId, context.TaskId, _heartbeat);
             SubAgentTurnResult result;
             try
             {
@@ -165,14 +189,18 @@ internal sealed class SubAgentWorker : IAgentHandler
     /// <remarks>
     /// <see cref="IRunObserver"/> is synchronous, so notes go through an unbounded channel that one pump task writes
     /// to the A2A event queue in order; the runner never blocks on the network. A failed write (the orchestrator went
-    /// away) ends the pump quietly: the turn's final write reports a dead connection anyway.
+    /// away) ends the pump quietly: the turn's final write reports a dead connection anyway. While the turn runs, a
+    /// heartbeat adds an empty note every interval: a <c>working</c> status with no text, which restarts the
+    /// orchestrator's idle clock but isn't logged.
     /// </remarks>
     internal sealed class ProgressObserver : IRunObserver
     {
         private readonly Channel<string> _notes = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
+        private readonly CancellationTokenSource _stopHeartbeat = new();
         private readonly Task _pump;
+        private readonly Task _heartbeat;
 
-        public ProgressObserver(TaskUpdater updater, string contextId, string taskId)
+        public ProgressObserver(TaskUpdater updater, string contextId, string taskId, TimeSpan heartbeatInterval)
         {
             _pump = Task.Run(async () =>
             {
@@ -184,6 +212,20 @@ internal sealed class SubAgentWorker : IAgentHandler
                     }
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or ChannelClosedException or OperationCanceledException)
+                {
+                }
+            });
+            _heartbeat = Task.Run(async () =>
+            {
+                using var timer = new PeriodicTimer(heartbeatInterval);
+                try
+                {
+                    while (await timer.WaitForNextTickAsync(_stopHeartbeat.Token).ConfigureAwait(false))
+                    {
+                        _notes.Writer.TryWrite("");
+                    }
+                }
+                catch (OperationCanceledException)
                 {
                 }
             });
@@ -201,10 +243,13 @@ internal sealed class SubAgentWorker : IAgentHandler
 
         public void OnCompacted(TapeEntry anchor, int tokensBefore) => _notes.Writer.TryWrite($"compacted ~{tokensBefore} tokens");
 
-        public Task DrainAsync()
+        public async Task DrainAsync()
         {
+            await _stopHeartbeat.CancelAsync().ConfigureAwait(false);
+            await _heartbeat.ConfigureAwait(false);
+            _stopHeartbeat.Dispose();
             _notes.Writer.TryComplete();
-            return _pump;
+            await _pump.ConfigureAwait(false);
         }
     }
 }

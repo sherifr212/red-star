@@ -19,6 +19,9 @@ internal sealed class ScriptedChatClient : IChatClient
 
     public List<ChatOptions?> Options { get; } = [];
 
+    /// <summary>How long each call takes before it answers, to simulate a slow model (default none).</summary>
+    public TimeSpan Delay { get; init; }
+
     public static IReadOnlyList<AIContent> Text(string text) => [new TextContent(text)];
 
     public static IReadOnlyList<AIContent> Call(string callId, string name, Dictionary<string, object?> args) =>
@@ -36,6 +39,11 @@ internal sealed class ScriptedChatClient : IChatClient
         }
 
         var contents = _responses.Dequeue();
+        if (Delay > TimeSpan.Zero)
+        {
+            await Task.Delay(Delay, cancellationToken);
+        }
+
         await Task.Yield();
         yield return new ChatResponseUpdate(ChatRole.Assistant, [.. contents]);
     }
