@@ -138,7 +138,8 @@ flags on top. Provider settings live under `RedStar:Agents:<Provider>:*` (env va
   every `Microsoft.Extensions.*` package (11.0.x) are upgraded as one set, across all projects: MAF requires the
   11.x extensions, and a project left on 10.x fails the build with NU1605 (package downgrade). `RedStar.Base` pins
   `System.Text.Json` above the version MAF pulls in, which has a known vulnerability (NU1903); drop the pin only
-  when MAF's own dependency is past it.
+  when MAF's own dependency is past it. The [`maf-upgrade` skill](.agents/skills/maf-upgrade/SKILL.md) walks
+  through an upgrade and its `check-versions.ps1` checks the set.
 - **Two HTTP paths.** Model listing uses hand-rolled `HttpClient` + `System.Text.Json` clients; chat goes
   through the provider SDKs. Keep that split (see `src/RedStar.Base/AGENTS.md`).
 - **Typed HttpClients.** Each HTTP provider has a typed client wrapper (`<Provider>HttpClient`) registered with
@@ -164,6 +165,7 @@ flags on top. Provider settings live under `RedStar:Agents:<Provider>:*` (env va
 | the tape agent | [src/RedStar.Agent/AGENTS.md](src/RedStar.Agent/AGENTS.md) |
 | tests for Base / Cli / Agent | [src/RedStar.UnitTest/AGENTS.md](src/RedStar.UnitTest/AGENTS.md), [src/RedStar.UnitTest.Cli/AGENTS.md](src/RedStar.UnitTest.Cli/AGENTS.md), [src/RedStar.UnitTest.Agent/AGENTS.md](src/RedStar.UnitTest.Agent/AGENTS.md) |
 | adding a provider end to end | [Adding a provider](src/RedStar.Base/AGENTS.md#adding-a-provider) in the Base file |
+| upgrading MAF, `Microsoft.Extensions.*` or the A2A SDK | the [`maf-upgrade` skill](.agents/skills/maf-upgrade/SKILL.md) |
 
 Background material, not instructions: `plans/` (design plans) and `docs/reviews/` (past self-review reports).
 
@@ -173,3 +175,17 @@ Background material, not instructions: `plans/` (design plans) and `docs/reviews
 content is `@AGENTS.md`, an import that makes Claude Code load the same text. Edit `AGENTS.md`, never the
 `CLAUDE.md` shims. To add a scope (for example a new project), create `<dir>/AGENTS.md` and a `<dir>/CLAUDE.md`
 containing `@AGENTS.md`, and add it to the table above.
+
+### Skills
+
+Repo skills are long, occasional procedures loaded on demand, unlike these always-loaded files. They live in
+`.agents/skills/<name>/` (a `SKILL.md` with `name`/`description` front matter, plus any `scripts/`), the
+tool-neutral location. Claude Code reads `.claude/skills/`, so each skill there is a **relative symlink** to its
+`.agents` folder (`.claude/skills/<name>` -> `../../.agents/skills/<name>`). Edit the `.agents` copy only.
+
+- On Windows, creating and checking out symlinks needs Developer Mode (or an elevated shell) and
+  `git config core.symlinks true`; without them Git checks a link out as a small text file holding its target.
+- To add a skill: create `.agents/skills/<name>/SKILL.md`, link it into `.claude/skills/`, and add a row to the
+  table above if it covers an area.
+
+Current skills: `maf-upgrade` (upgrade MAF and the packages that move with it, then re-verify the A2A behaviors).

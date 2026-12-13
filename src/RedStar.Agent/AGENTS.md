@@ -152,8 +152,8 @@ agent from configuration.
   `Microsoft.AspNetCore.TestHost`.
 - **Keep the SDK version in step with MAF.** `A2A.AspNetCore` must be the same `A2A` SDK version that
   `Microsoft.Agents.AI.A2A` depends on; check its dependency when upgrading MAF.
-- **Both are prerelease** (`-rc`/`-preview`), and their APIs still move. When upgrading, re-check these against
-  the new versions:
+- **Both are prerelease** (`-rc`/`-preview`), and their APIs still move. Upgrade with the
+  [`maf-upgrade` skill](../../.agents/skills/maf-upgrade/SKILL.md), which re-checks these against the new versions:
   - which update contents MAF drops (`SubAgentUpdate.Classify` reads raw events because of that);
   - how task metadata reaches `AgentResponseUpdate.AdditionalProperties` (`redstar.status`, `redstar.truncated`);
   - whether MAF's hosting bridge can now stream task progress. If it can, `SubAgentHost` could move onto it.
