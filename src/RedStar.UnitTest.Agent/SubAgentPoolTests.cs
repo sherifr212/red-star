@@ -206,6 +206,37 @@ public sealed class SubAgentPoolTests
     }
 
     [Fact]
+    public async Task SubAgentThatBreaksOffAfterAPartialReply_IsReportedFailed_NotOk_WithTheFragmentLabelled()
+    {
+        // Part of a reply, then the stream ends with no final status: the fragment must never pass for a whole reply.
+        var launcher = new ScriptedSubAgentLauncher(turn => turn.Index == 0 ? turn.PartialAsync("half of it") : turn.ReplyAsync("fine"));
+        await using var pool = Pool(launcher);
+
+        var replies = (await pool.DelegateAsync([Task("breaks-off"), Task("works")])).Replies;
+
+        Assert.Equal(SubAgentStatuses.Error, replies[0].Status);
+        Assert.StartsWith("The sub-agent's turn ended before it finished", replies[0].Output);
+        Assert.EndsWith("Partial reply before it broke off:\nhalf of it", replies[0].Output);
+        Assert.Equal("fine", replies[1].Output);
+        Assert.Equal([SubAgentStates.Failed, SubAgentStates.Idle], pool.List().Select(i => i.State));
+        Assert.True(launcher.Connections[0].Killed);
+    }
+
+    [Fact]
+    public async Task OverLongFragment_OfATurnThatBrokeOff_IsCut_KeepingTheReasonFirst()
+    {
+        var launcher = new ScriptedSubAgentLauncher(turn => turn.PartialAsync(new string('x', 5000)));
+        await using var pool = Pool(launcher, replyMaxChars: 300);
+
+        var reply = (await pool.DelegateAsync([Task("breaks-off")])).Replies[0];
+
+        Assert.Equal(SubAgentStatuses.Error, reply.Status);
+        Assert.True(reply.Truncated);
+        Assert.Equal(300, reply.Output.Length);
+        Assert.StartsWith("The sub-agent's turn ended before it finished", reply.Output);
+    }
+
+    [Fact]
     public async Task TurnTheAgentReportsAsFailed_IsAnErrorReply_ButTheSubAgentStaysAvailable()
     {
         var launcher = new ScriptedSubAgentLauncher(turn => turn.Number == 1 ? turn.FailAsync("model down") : turn.ReplyAsync("recovered"));

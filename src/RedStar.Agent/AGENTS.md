@@ -81,6 +81,8 @@ agent from configuration.
   the agent's own text, so `SubAgentStatuses.Normalize` admits only the four known values (anything else is `ok`).
   An agent that streams part of a reply and then fails or asks for input gets its reason or question first,
   then the partial reply under a label (`SubAgentPool.ReplyText`), so the length cap never cuts the reason.
+  A stream that ends with no final status at all is a protocol break, even after part of a reply: the sub-agent
+  is failed and the fragment comes back labelled after the reason (`SubAgentPool.EndedUnfinished`), never as `ok`.
 - **Every task names what its sub-agent runs on.** A local sub-agent's task must name `provider` (one of
   `SupportedAgents`, matched case-insensitively) and `model`; it never inherits the orchestrator's. A task for the
   Claude Code sub-agent names only `model` (Claude Code is the provider). A task for an A2A agent names neither,

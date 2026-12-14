@@ -412,14 +412,14 @@ internal sealed class SubAgentPool : IAsyncDisposable
             return Fail(handle, $"Lost the connection to the sub-agent: {ex.Message} ({connection.Diagnostics}).");
         }
 
-        if (final is null && content.Length == 0)
+        if (final is null)
         {
-            return Fail(handle, $"The sub-agent ended its turn without replying ({connection.Diagnostics}).");
+            return EndedUnfinished(handle, content.ToString().Trim(), connection.Diagnostics);
         }
 
-        var status = final?.Status ?? SubAgentStatuses.Ok;
+        var status = final.Value.Status;
         var output = ReplyText(content.ToString().Trim(), final);
-        var truncated = final?.Truncated == true;
+        var truncated = final.Value.Truncated;
         if (output.Length > _options.ReplyMaxChars)
         {
             output = SubAgentBrief.Truncate(output, _options.ReplyMaxChars); // backstop: a RedStar worker enforces this too, external agents don't
@@ -464,11 +464,33 @@ internal sealed class SubAgentPool : IAsyncDisposable
             : content;
     }
 
+    /// <summary>A turn whose stream ended with no final status: the sub-agent broke off, whatever it sent before.</summary>
+    /// <remarks>
+    /// Every turn ends with a final event (a completed, failed or input-required task, or a plain message reply).
+    /// A stream that just stops means the agent crashed or dropped the turn, so reply content that came before it is
+    /// a fragment of unknown size, never a whole reply: reporting it <c>ok</c> would have the orchestrator act on a
+    /// cut-off answer. It fails the sub-agent like any other protocol break, with the fragment kept under a label
+    /// after the reason (as <see cref="ReplyText"/> does for a reported failure), so the cap only shortens the fragment.
+    /// </remarks>
+    private SubAgentReply EndedUnfinished(Handle handle, string partial, string diagnostics)
+    {
+        if (partial.Length == 0)
+        {
+            return Fail(handle, $"The sub-agent ended its turn without replying ({diagnostics}).");
+        }
+
+        var output = $"The sub-agent's turn ended before it finished, without a final status ({diagnostics}).\n\n" +
+            $"Partial reply before it broke off:\n{partial}";
+        return output.Length > _options.ReplyMaxChars
+            ? Fail(handle, SubAgentBrief.Truncate(output, _options.ReplyMaxChars), truncated: true)
+            : Fail(handle, output);
+    }
+
     /// <remarks>
     /// A sub-agent the pool closed while its turn ran (disposal, or an eviction) stays closed: its turn then ends
     /// with an error, and reporting it failed would make the pool's disposal look like a crash.
     /// </remarks>
-    private SubAgentReply Fail(Handle handle, string reason)
+    private SubAgentReply Fail(Handle handle, string reason, bool truncated = false)
     {
         lock (_lock)
         {
@@ -479,8 +501,8 @@ internal sealed class SubAgentPool : IAsyncDisposable
         }
 
         handle.Connection?.Kill();
-        _log($"{handle.Id} '{handle.Name}' failed · {reason}");
-        return Reply(handle, SubAgentStatuses.Error, reason);
+        _log($"{handle.Id} '{handle.Name}' failed · {FirstLine(reason)}");
+        return Reply(handle, SubAgentStatuses.Error, reason, truncated);
     }
 
     /// <summary>Releases a handle every caller has already marked <see cref="SubAgentStates.Closed"/> under the lock.</summary>
@@ -549,6 +571,9 @@ internal sealed class SubAgentPool : IAsyncDisposable
         clock.Elapsed.TotalSeconds < 60
             ? clock.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + "s"
             : clock.Elapsed.ToString(@"m\:ss", CultureInfo.InvariantCulture);
+
+    /// <summary>A failure's first line, for the log: a reason may carry a partial reply after it.</summary>
+    private static string FirstLine(string text) => text.Split('\n', 2)[0].TrimEnd();
 
     private static SubAgentReply Reply(Handle handle, string status, string output, bool truncated = false) =>
         new(handle.Id, handle.Name, status, output, truncated);
