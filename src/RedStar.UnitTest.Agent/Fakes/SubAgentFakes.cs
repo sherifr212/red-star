@@ -70,11 +70,18 @@ internal sealed class InMemoryA2AConnection : ISubAgentConnection
         _kill.Cancel();
     }
 
+    /// <summary>When set, <see cref="DisposeAsync"/> shuts down and then throws, like a process that can't be signalled.</summary>
+    public bool ThrowOnDispose { get; set; }
+
     public async ValueTask DisposeAsync()
     {
         Disposed = true;
         _kill.Cancel();
         await _host.DisposeAsync();
+        if (ThrowOnDispose)
+        {
+            throw new InvalidOperationException("shutdown failed");
+        }
     }
 }
 

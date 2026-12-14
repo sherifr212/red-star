@@ -517,8 +517,31 @@ internal sealed class SubAgentPool : IAsyncDisposable
         _log($"{handle.Id} '{handle.Name}' closed{(why is null ? "" : " " + why)}");
     }
 
-    private static ValueTask ReleaseAsync(Handle handle) =>
-        handle.Connection is { } connection && Interlocked.Exchange(ref handle.Released, 1) == 0 ? connection.DisposeAsync() : ValueTask.CompletedTask;
+    /// <summary>Disposes the handle's connection once; never throws.</summary>
+    /// <remarks>
+    /// Callers release after the pool has already changed: an eviction runs after the stage's new sub-agents are
+    /// registered as working, and closing or disposal after the handles are marked closed. A connection whose
+    /// disposal throws (a process that can't be signalled, a CLI driver that fails to stop) would otherwise end that
+    /// call half-way: new sub-agents that never start yet count as working against the limit for the rest of the
+    /// session, and the other handles in the batch are never released. The connection is gone either way, so the
+    /// error is logged and the release counts as done.
+    /// </remarks>
+    private async ValueTask ReleaseAsync(Handle handle)
+    {
+        if (handle.Connection is not { } connection || Interlocked.Exchange(ref handle.Released, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log($"{handle.Id} '{handle.Name}' did not shut down cleanly · {ex.Message}");
+        }
+    }
 
     /// <summary>
     /// The brief with its provider and model checked against where it goes, and the provider made canonical. The

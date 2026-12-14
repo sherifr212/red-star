@@ -115,6 +115,28 @@ public sealed class SubAgentPoolTests
     }
 
     [Fact]
+    public async Task ShutdownThatThrows_NeitherStrandsTheStage_NorStopsTheOtherReleases()
+    {
+        var launcher = ScriptedSubAgentLauncher.Echo();
+        var log = new List<string>();
+        await using var pool = Pool(launcher, maxLive: 2, log: log);
+        await pool.DelegateAsync([Task("a"), Task("b")]);
+        launcher.Connections.ForEach(c => c.ThrowOnDispose = true);
+
+        // sa1 is evicted to make room and its shutdown throws: the new sub-agent still starts and replies.
+        var stage = await pool.DelegateAsync([Task("c")]);
+        Assert.Equal("c", Assert.Single(stage.Replies).Output);
+        Assert.Equal(["sa1"], stage.Evicted);
+
+        // Closing everything releases each sub-agent even though every shutdown throws.
+        launcher.Connections[2].ThrowOnDispose = true;
+        Assert.Equal(["sa2", "sa3"], await pool.CloseAsync([]));
+        Assert.All(launcher.Connections, c => Assert.True(c.Disposed));
+        Assert.Equal([SubAgentStates.Closed, SubAgentStates.Closed, SubAgentStates.Closed], pool.List().Select(i => i.State));
+        Assert.Equal(3, log.Count(l => l.Contains("did not shut down cleanly · shutdown failed", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task Close_ShutsDownTheNamedSubAgents()
     {
         var launcher = ScriptedSubAgentLauncher.Echo();
