@@ -23,7 +23,10 @@ internal interface ISubAgentConnection : IAsyncDisposable
     /// <summary>What to tell the user when the sub-agent fails: exit code and last stderr lines, or its URL.</summary>
     string Diagnostics { get; }
 
-    /// <summary>Terminates a local sub-agent at once (timeout, cancellation); nothing for an external agent.</summary>
+    /// <summary>
+    /// Abandons the sub-agent's work at once (timeout, cancellation, a broken turn): kills a local process, or asks an
+    /// external A2A agent to cancel its running task. Never throws, never waits.
+    /// </summary>
     void Kill();
 
     /// <summary>What one streamed update means. A2A agents use <see cref="SubAgentUpdate.Classify"/>.</summary>

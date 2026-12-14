@@ -870,6 +870,65 @@ public sealed class SubAgentPoolTests
     public void RemoteConnector_AllowsPlainHttpCardHosts_OnlyWhenAllAreLoopback(string[] hosts, bool expected) =>
         Assert.Equal(expected, RemoteAgentConnector.AllowsInsecureCardHosts(hosts));
 
+    [Fact]
+    public async Task ExternalAgentThatGoesSilent_IsAskedToCancelItsTask_SoItStopsWorking()
+    {
+        // Dropping the stream doesn't stop an A2A server's task: it keeps working until tasks/cancel signals it, which
+        // the agent honours (the A2A server cancels a running task through its handler's token).
+        var handler = new CancelRecordingHandler(new ScriptedHandler(0, Hang, CancellationToken.None));
+        await using var agent = await InMemoryA2AConnection.StartAsync(handler, "remote");
+        using var connector = new RemoteAgentConnector(
+            [new RemoteAgentOptions { Name = "remote", Url = agent.Endpoint.ToString() }], _ => agent.Http);
+        await using var pool = Pool(ScriptedSubAgentLauncher.Echo(), timeout: TimeSpan.FromMilliseconds(500), remote: connector);
+
+        var reply = (await pool.DelegateAsync([Task("slow", agent: "remote")]).WaitAsync(TimeSpan.FromSeconds(20))).Replies[0];
+        var cancelled = await handler.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(SubAgentStatuses.Error, reply.Status);
+        Assert.Contains("sent nothing for", reply.Output);
+        Assert.Equal(handler.Started, cancelled); // the very task the turn was running
+    }
+
+    [Fact]
+    public async Task ExternalAgentThatFinishedItsTask_IsNeverAskedToCancelIt()
+    {
+        var handler = new CancelRecordingHandler(new ScriptedHandler(0, turn => turn.ReplyAsync("done"), CancellationToken.None));
+        await using var agent = await InMemoryA2AConnection.StartAsync(handler, "remote");
+        using var connector = new RemoteAgentConnector(
+            [new RemoteAgentOptions { Name = "remote", Url = agent.Endpoint.ToString() }], _ => agent.Http);
+        var connection = await connector.ConnectAsync("remote", "", CancellationToken.None);
+        var session = await connection.Agent.CreateSessionAsync();
+        await foreach (var update in connection.Agent.RunStreamingAsync("go", session))
+        {
+            connection.Classify(update);
+        }
+
+        connection.Kill();
+        await connection.DisposeAsync();
+
+        Assert.False(handler.Cancelled.Task.IsCompleted);
+    }
+
+    /// <summary>Passes everything to <paramref name="inner"/>, recording the task each turn runs and each cancel request.</summary>
+    private sealed class CancelRecordingHandler(A2A.IAgentHandler inner) : A2A.IAgentHandler
+    {
+        public string? Started { get; private set; }
+
+        public TaskCompletionSource<string> Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task ExecuteAsync(A2A.RequestContext context, A2A.AgentEventQueue eventQueue, CancellationToken cancellationToken)
+        {
+            Started = context.TaskId;
+            return inner.ExecuteAsync(context, eventQueue, cancellationToken);
+        }
+
+        public Task CancelAsync(A2A.RequestContext context, A2A.AgentEventQueue eventQueue, CancellationToken cancellationToken)
+        {
+            Cancelled.TrySetResult(context.TaskId);
+            return inner.CancelAsync(context, eventQueue, cancellationToken);
+        }
+    }
+
     private sealed class HangingRemoteConnector(params RemoteAgentInfo[] agents) : IRemoteAgentConnector
     {
         public IReadOnlyList<RemoteAgentInfo> Agents { get; } = agents;

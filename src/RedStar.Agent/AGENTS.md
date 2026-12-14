@@ -132,7 +132,8 @@ agent from configuration.
   sub-agent is never cut off. Notes only go out per step and tool, so a worker also sends a **heartbeat** (an empty
   `working` status, never logged) every `SubAgentWorker.HeartbeatFor(idle)`, a third of the idle timeout and at
   most 30s; otherwise one long model call would look like a hang. An external agent that streams nothing for that
-  long is dropped the same way.
+  long is dropped the same way, and is sent A2A `tasks/cancel` for the task it was running (`RemoteConnection.Kill`):
+  dropping the stream alone leaves an A2A server's task running.
   Connecting (starting a worker, reading a card) streams nothing, so it has its own bound,
   `SubAgentPoolOptions.ConnectTimeout`: the idle timeout, but at least the launcher's 90s startup allowance plus
   30s (`AgentCommand.SubAgentOptions`). A sub-agent not reached by then fails its item, not the stage.

@@ -146,19 +146,73 @@ internal sealed class RemoteAgentConnector : IRemoteAgentConnector, IDisposable
         return http;
     }
 
-    private sealed class RemoteConnection(AIAgent agent, Uri url) : ISubAgentConnection
+    /// <summary>A connection to an external A2A agent.</summary>
+    /// <remarks>
+    /// There is no process to kill, so <see cref="Kill"/> asks the agent to cancel the task the turn is running (A2A
+    /// <c>tasks/cancel</c>). Dropping the stream alone, which is all the pool's cancellation does, leaves the task
+    /// running on the agent's side, still working and possibly still spending, for a reply nobody will read. The
+    /// task id comes from the stream itself (<see cref="Classify"/> sees every update), and is forgotten once the
+    /// turn reaches its final event, so a finished task is never cancelled. The request is best effort and bounded:
+    /// the agent may be the very thing that stopped answering. <see cref="DisposeAsync"/> waits for it, so disposing
+    /// the pool doesn't cut it off.
+    /// </remarks>
+    internal sealed class RemoteConnection(AIAgent agent, Uri url) : ISubAgentConnection
     {
+        /// <summary>How long a cancel request may take.</summary>
+        public static readonly TimeSpan CancelTimeout = TimeSpan.FromSeconds(10);
+
+        private string? _runningTask;
+        private Task _cancel = Task.CompletedTask;
+
         public AIAgent Agent { get; } = agent;
 
         public int? ProcessId => null;
 
         public string Diagnostics => $"external agent at {url}";
 
-        public void Kill()
+        public SubAgentUpdate Classify(AgentResponseUpdate update)
         {
-            // Not ours to kill: cancelling the request is all we can do, and the pool already does that.
+            var classified = SubAgentUpdate.Classify(update);
+            var taskId = update.RawRepresentation switch
+            {
+                TaskStatusUpdateEvent e => e.TaskId,
+                TaskArtifactUpdateEvent e => e.TaskId,
+                AgentTask t => t.Id,
+                _ => null,
+            };
+            if (classified.Kind == SubAgentUpdateKind.Final)
+            {
+                Volatile.Write(ref _runningTask, null);
+            }
+            else if (!string.IsNullOrEmpty(taskId))
+            {
+                Volatile.Write(ref _runningTask, taskId);
+            }
+
+            return classified;
         }
 
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public void Kill()
+        {
+            if (Interlocked.Exchange(ref _runningTask, null) is { } taskId && Agent.GetService<IA2AClient>() is { } client)
+            {
+                _cancel = CancelAsync(client, taskId);
+            }
+        }
+
+        public async ValueTask DisposeAsync() => await _cancel.ConfigureAwait(false);
+
+        private static async Task CancelAsync(IA2AClient client, string taskId)
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(CancelTimeout);
+                await client.CancelTaskAsync(new CancelTaskRequest { Id = taskId }, timeout.Token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Best effort: the task may have finished meanwhile, or the agent may be gone.
+            }
+        }
     }
 }
