@@ -112,7 +112,9 @@ agent from configuration.
     reply is the final `result` line's text, since the text deltas include Claude's narration between tool calls.
     Each `tool_use` is a progress note. A run that ends in a Claude error fails only that turn
     (`ISubAgentConnection.TurnFailure`). Its tools default to read-only (`Read`, `Grep`, `Glob`), since nobody can
-    approve anything while it works. `CompositeAgentConnector` puts it next to the A2A agents, and a name used
+    approve anything while it works. It loads no MCP servers (`StrictMcpConfig`) unless `AllowedTools` names an
+    `mcp__` tool: the user's servers and claude.ai connectors otherwise inject long instructions mid-turn, which
+    made haiku misreport a number it had just read correctly in about a quarter of runs. `CompositeAgentConnector` puts it next to the A2A agents, and a name used
     twice is a startup error. `ClaudeCode` is not an orchestrator or worker *provider*: `ClaudeCodeChatClient`
     sends only the latest user message and no tool declarations, so it can't carry the runner's tool loop.
   - **Why not MAF's harness.** MAF 1.29 has no Claude Code agent: `Microsoft.Agents.AI.Anthropic` is the

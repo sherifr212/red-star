@@ -22,46 +22,74 @@ public sealed partial class ClaudeLiveTests
 {
     private static readonly TimeSpan Generous = TimeSpan.FromMinutes(4);
 
+    /// <summary>How many times a test may run when the model, not RedStar, gets a fact wrong.</summary>
+    /// <remarks>
+    /// Haiku used to read secret.txt correctly with its Read tool and then report a different number ("6", "42",
+    /// "1234567") in about one run in four. Claude Code's own transcripts showed why: the user's claude.ai connector
+    /// instructions arrived as a long system reminder right after the tool result. The sub-agent now loads no MCP
+    /// servers (<see cref="ClaudeCodeAgentConnector.IsMcpTool"/>), which removed that cause, and
+    /// <c>ClaudeCodeSubAgentTests</c> pins it deterministically. A model can still slip now and then, and RedStar
+    /// relays a slip exactly, so failing on one would test the model rather than the code. Every attempt still
+    /// asserts the plumbing (exit code, status, the reply relayed verbatim); only a wrong fact gets another attempt,
+    /// and the failure message lists each one.
+    /// </remarks>
+    private const int ModelAttempts = 3;
+
     [ClaudeFact]
     public async Task ClaudeCodeSubAgent_ReadsAFileWithItsOwnTools_AndAnswersAFollowUpFromItsSession()
     {
-        var (folder, secret) = SecretFolder();
-        var log = new List<string>();
-        var connector = Connector(folder);
-        await using var pool = new SubAgentPool(
-            ScriptedSubAgentLauncher.Echo(), new InMemoryTapeStore(), () => "main",
-            new SubAgentPoolOptions(2, 6000, TimeSpan.FromMinutes(2)),
-            line => { lock (log) { log.Add(line); } },
-            new CompositeAgentConnector([connector]));
+        await UntilTheModelGetsItRightAsync(async () =>
+        {
+            var (folder, secret) = SecretFolder();
+            var log = new List<string>();
+            var connector = Connector(folder);
+            await using var pool = new SubAgentPool(
+                ScriptedSubAgentLauncher.Echo(), new InMemoryTapeStore(), () => "main",
+                new SubAgentPoolOptions(2, 6000, TimeSpan.FromMinutes(2)),
+                line => { lock (log) { log.Add(line); } },
+                new CompositeAgentConnector([connector]));
 
-        var reply = Assert.Single((await pool.DelegateAsync([SecretTask()]).WaitAsync(Generous)).Replies);
-        var followUp = Assert.Single(await pool.FollowUpAsync([("sa1", "Add 1 to that number. Reply with only the result.")]).WaitAsync(Generous));
+            var reply = Assert.Single((await pool.DelegateAsync([SecretTask()]).WaitAsync(Generous)).Replies);
+            Assert.True(reply.Status == SubAgentStatuses.Ok, reply.Output);
+            Assert.Contains(log, l => l.Contains("→ Read", StringComparison.Ordinal)); // it used its own tool
+            if (!reply.Output.Contains(secret.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal))
+            {
+                return $"secret {secret}, reply '{reply.Output}'";
+            }
 
-        Assert.True(reply.Status == SubAgentStatuses.Ok, reply.Output);
-        Assert.Contains(secret.ToString(CultureInfo.InvariantCulture), reply.Output);
-        Assert.Contains((secret + 1).ToString(CultureInfo.InvariantCulture), followUp.Output); // it kept its session
-        Assert.Contains(log, l => l.Contains("→ Read", StringComparison.Ordinal)); // it used its own tool
+            var followUp = Assert.Single(
+                await pool.FollowUpAsync([("sa1", "Add 1 to that number. Reply with only the result.")]).WaitAsync(Generous));
+            Assert.True(followUp.Status == SubAgentStatuses.Ok, followUp.Output);
+            return followUp.Output.Contains((secret + 1).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                ? null // it kept its session
+                : $"secret {secret}, follow-up '{followUp.Output}'";
+        });
     }
 
     [ClaudeFact]
     public async Task Orchestrator_HandsAWorkItemToClaudeCode_OutOfTheBox()
     {
-        var (folder, secret) = SecretFolder();
-        await using var model = await FakeModelServer.StartAsync(request => Task.FromResult(
-            request.Messages[^1].Role == "tool"
-                ? ModelAnswer.Say("The secret is " + Number().Match(request.Messages[^1].Text).Value + ".")
-                : ModelAnswer.Call("subagent_delegate", new { tasks = new[] { SecretTaskArguments() } })));
-        var environment = Environment(model, AgentBuild.NewTempFolder("tapes"));
-        environment["TapeAgent__ClaudeCode__Enabled"] = "true";
-        environment["TapeAgent__ClaudeCode__WorkingDirectory"] = folder;
+        await UntilTheModelGetsItRightAsync(async () =>
+        {
+            var (folder, secret) = SecretFolder();
+            await using var model = await FakeModelServer.StartAsync(request => Task.FromResult(
+                request.Messages[^1].Role == "tool"
+                    ? ModelAnswer.Say("The secret is " + Number().Match(request.Messages[^1].Text).Value + ".")
+                    : ModelAnswer.Call("subagent_delegate", new { tasks = new[] { SecretTaskArguments() } })));
+            var environment = Environment(model, AgentBuild.NewTempFolder("tapes"));
+            environment["TapeAgent__ClaudeCode__Enabled"] = "true";
+            environment["TapeAgent__ClaudeCode__WorkingDirectory"] = folder;
 
-        var run = await AgentBuild.RunAsync(["-p", "What is the secret?"], environment, timeout: Generous);
+            var run = await AgentBuild.RunAsync(["-p", "What is the secret?"], environment, timeout: Generous);
 
-        Assert.True(run.ExitCode == 0, run.StandardError);
-        Assert.Contains("Claude Code sub-agent: ", run.StandardError); // found on PATH, no configuration needed
-        Assert.True($"The secret is {secret}." == run.StandardOutput.Trim(), Describe(run, model));
-        var result = model.Requests[^1].Messages[^1].Text;
-        Assert.Contains("name=\"secret\" status=\"ok\"", result);
+            Assert.True(run.ExitCode == 0, run.StandardError);
+            Assert.Contains("Claude Code sub-agent: ", run.StandardError); // found on PATH, no configuration needed
+            var result = model.Requests[^1].Messages[^1].Text;
+            Assert.Contains("name=\"secret\" status=\"ok\"", result);
+            var reported = Number().Match(result).Value;
+            Assert.True($"The secret is {reported}." == run.StandardOutput.Trim(), Describe(run, model)); // answered from the result
+            return reported == secret.ToString(CultureInfo.InvariantCulture) ? null : $"secret {secret}, result {result.Trim()}";
+        });
     }
 
     [ClaudeFact]
@@ -89,6 +117,26 @@ public sealed partial class ClaudeLiveTests
         Assert.All(new[] { 1, 2 }, n => Assert.True(File.Exists(Path.Combine(tapes, $"main__sub__{n}.jsonl"))));
         Assert.Equal(2, model.Requests.Count(r => r.Messages.Any(m => m.Role == "user" && m.Text.Contains("## Task:", StringComparison.Ordinal))
             && r.Messages.All(m => m.Role != "tool" || r.ToolNameOf(m) != "subagent_delegate"))); // each worker briefed once
+    }
+
+    /// <summary>
+    /// Runs <paramref name="attempt"/> until it reports no misread, at most <see cref="ModelAttempts"/> times. An
+    /// attempt asserts the plumbing itself and returns null, or a description of the fact the model got wrong.
+    /// </summary>
+    private static async Task UntilTheModelGetsItRightAsync(Func<Task<string?>> attempt)
+    {
+        var misreads = new List<string>();
+        while (misreads.Count < ModelAttempts)
+        {
+            if (await attempt() is not { } misread)
+            {
+                return;
+            }
+
+            misreads.Add(misread);
+        }
+
+        Assert.Fail($"The model got the fact wrong in all {ModelAttempts} attempts:\n" + string.Join("\n", misreads));
     }
 
     /// <summary>What a failed run said and what the model was last asked, for the assertion message.</summary>

@@ -44,6 +44,7 @@ internal sealed class ClaudeCodeAgentConnector : IRemoteAgentConnector
         ArgumentNullException.ThrowIfNull(cli);
         ArgumentException.ThrowIfNullOrWhiteSpace(cliPath);
         _name = string.IsNullOrWhiteSpace(subAgent.Name) ? ClaudeCodeSubAgentOptions.DefaultName : subAgent.Name.Trim();
+        List<string> allowedTools = subAgent.AllowedTools.Count > 0 ? [.. subAgent.AllowedTools] : [.. ClaudeCodeSubAgentOptions.ReadOnlyTools];
         _cli = cli with
         {
             CliPath = cliPath,
@@ -51,7 +52,8 @@ internal sealed class ClaudeCodeAgentConnector : IRemoteAgentConnector
             WorkingDirectory = subAgent.WorkingDirectory.Trim() is { Length: > 0 } directory
                 ? Path.GetFullPath(Environment.ExpandEnvironmentVariables(directory))
                 : Environment.CurrentDirectory,
-            AllowedTools = subAgent.AllowedTools.Count > 0 ? [.. subAgent.AllowedTools] : [.. ClaudeCodeSubAgentOptions.ReadOnlyTools],
+            AllowedTools = allowedTools,
+            StrictMcpConfig = cli.StrictMcpConfig || !allowedTools.Any(IsMcpTool),
             DisallowedTools = [.. cli.DisallowedTools],
             PermissionMode = subAgent.PermissionMode.Trim() is { Length: > 0 } mode ? mode : cli.PermissionMode,
             MaxBudgetUsd = subAgent.MaxBudgetUsd ?? cli.MaxBudgetUsd,
@@ -63,6 +65,15 @@ internal sealed class ClaudeCodeAgentConnector : IRemoteAgentConnector
               "give it work on those files";
         Agents = [new RemoteAgentInfo(_name, description, ModelHint)];
     }
+
+    /// <summary>Whether <paramref name="tool"/> names an MCP server's tool (<c>mcp__server__tool</c>, or a whole server).</summary>
+    /// <remarks>
+    /// A sub-agent loads MCP servers only when its allowed tools name one of theirs. It runs unattended with an
+    /// explicit tool list, so it can't use any other MCP tool, and the user's servers and claude.ai connectors would
+    /// only add their long instructions and OAuth notices to its context mid-turn, which was enough to make haiku
+    /// misreport a number it had just read correctly (see <see cref="ClaudeCodeAgentOptions.StrictMcpConfig"/>).
+    /// </remarks>
+    internal static bool IsMcpTool(string tool) => tool.Trim().StartsWith("mcp__", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>What the orchestrator is told a Claude Code task's <c>model</c> may be.</summary>
     public static string ModelHint =>

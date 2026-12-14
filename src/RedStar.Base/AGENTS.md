@@ -233,7 +233,9 @@ speaking its stream-json protocol, parsed by the pure `ClaudeCodeStreamJsonParse
 - **Newest message only.** Only the newest user message is sent. The CLI's own session carries history, so
   RedStar's copy is a shadow.
 - **Auth and flags.** `AuthMode` is `CliLogin` (keychain) or `ApiKey` (`ANTHROPIC_API_KEY`). `Bare` skips
-  keychain reads, so `Bare` + `CliLogin` can never authenticate; the CLI warns about it.
+  keychain reads, so `Bare` + `CliLogin` can never authenticate; the CLI warns about it. `StrictMcpConfig` passes
+  `--strict-mcp-config` with no `--mcp-config`, so no MCP servers load, the user's claude.ai connectors included,
+  and auth, hooks and CLAUDE.md are untouched.
 - **Tool and budget settings.** `AllowedTools`, `DisallowedTools`, `PermissionMode` and `MaxBudgetUsd` pass
   straight through.
 - **Facts are captured, not guessed.** Wire-format facts (flags, JSON shapes) were captured from a real

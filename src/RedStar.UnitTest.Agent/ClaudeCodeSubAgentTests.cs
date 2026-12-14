@@ -105,6 +105,23 @@ public sealed class ClaudeCodeSubAgentTests
         Assert.Equal(Path.GetFullPath("work"), widened.WorkingDirectory);
         Assert.Equal(("acceptEdits", 0.25), (widened.PermissionMode, widened.MaxBudgetUsd));
         Assert.Equal(["Bash"], cli.AllowedTools); // the CLI's own settings are untouched
+        Assert.True(defaults.StrictMcpConfig && widened.StrictMcpConfig); // no MCP tool allowed: no MCP servers loaded
+        Assert.False(cli.StrictMcpConfig);
+    }
+
+    [Theory]
+    [InlineData(new[] { "Read", "mcp__github__get_issue" }, false, false)] // an allowed MCP tool needs its server
+    [InlineData(new[] { "MCP__docs" }, false, false)] // a whole server, any case
+    [InlineData(new[] { "Read", "Grep" }, false, true)]
+    [InlineData(new[] { "mcp__github__get_issue" }, true, true)] // the CLI section's own setting still wins
+    public void ClaudeCodeSubAgent_LoadsMcpServers_OnlyWhenItsToolsNameOne(string[] tools, bool cliStrict, bool expectedStrict)
+    {
+        var options = new ClaudeCodeAgentConnector(
+            new ClaudeCodeSubAgentOptions { AllowedTools = [.. tools] },
+            new ClaudeCodeAgentOptions { StrictMcpConfig = cliStrict },
+            @"C:\tools\claude.exe").EffectiveOptions;
+
+        Assert.Equal(expectedStrict, options.StrictMcpConfig);
     }
 
     [Fact]

@@ -100,6 +100,8 @@ Claude `model` (`sonnet`, `opus`, `haiku`, `fable` or a full id). Nothing to con
   `redstar-agent` in) with its own tools, read-only by default (`Read`, `Grep`, `Glob`). It runs unattended, so
   widen `AllowedTools` (for example with `Edit`, `Bash`) only where that is acceptable. `MaxBudgetUsd` caps
   each turn's spend.
+- It loads none of your MCP servers or claude.ai connectors, which it couldn't use unattended anyway, unless
+  `AllowedTools` names an MCP tool (`mcp__<server>__<tool>`).
 - It gets the same brief, its reply is only its final message, written to the contract, and it keeps its session
   for follow-ups. The tools it uses show up as `⇄` progress lines.
 - Authentication is the CLI's own (`claude auth login`), or an API key with `RedStar:Agents:ClaudeCode:AuthMode`

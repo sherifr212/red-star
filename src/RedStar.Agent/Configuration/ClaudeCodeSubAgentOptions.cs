@@ -13,7 +13,8 @@ namespace RedStar.Agent.Configuration;
 /// names provider and model for every local sub-agent.</para>
 /// <para>Its tools default to read-only (<see cref="ReadOnlyTools"/>), because a sub-agent runs unattended: nobody
 /// is there to approve an edit or a command. Widen <see cref="AllowedTools"/> (for example with <c>Edit</c>,
-/// <c>Write</c>, <c>Bash</c>) only for a working directory where that is acceptable.</para>
+/// <c>Write</c>, <c>Bash</c>) only for a working directory where that is acceptable. MCP servers load only when
+/// <see cref="AllowedTools"/> names an MCP tool (<c>mcp__...</c>); see <c>ClaudeCodeAgentConnector.IsMcpTool</c>.</para>
 /// </remarks>
 internal sealed class ClaudeCodeSubAgentOptions
 {

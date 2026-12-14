@@ -327,6 +327,16 @@ public sealed record ClaudeCodeAgentOptions
     public bool Bare { get; set; }
 
     /// <summary>
+    /// Passes <c>--strict-mcp-config</c> when true: the spawned CLI loads no MCP servers at all (RedStar passes no
+    /// <c>--mcp-config</c>), neither the user's own nor their claude.ai account connectors. Those connectors otherwise
+    /// arrive mid-session as long system reminders (tool lists, OAuth notices, server instructions) -- noise for a
+    /// session that can't use them, and enough to derail a small model's answer. Unlike <see cref="Bare"/> it leaves
+    /// auth, hooks and CLAUDE.md alone. Off by default; <c>redstar-agent</c>'s Claude Code sub-agent turns it on
+    /// unless its allowed tools name an MCP tool.
+    /// </summary>
+    public bool StrictMcpConfig { get; set; }
+
+    /// <summary>
     /// Model used when a command doesn't specify one explicitly -- passed as <c>--model</c> verbatim (a short
     /// alias like <c>sonnet</c>/<c>opus</c>/<c>fable</c> or a full model id). Unlike
     /// <see cref="UnslothAgentOptions.DefaultModel"/>/<see cref="LMStudioAgentOptions.DefaultModel"/>, this is
