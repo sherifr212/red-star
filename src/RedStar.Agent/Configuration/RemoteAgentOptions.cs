@@ -24,7 +24,8 @@ internal sealed class RemoteAgentOptions
 
     /// <summary>
     /// Hosts the agent card may send requests to (<c>host</c> or <c>host:port</c>). Empty allows only the host of
-    /// <see cref="Url"/>, so a card can't redirect requests -- and the key -- somewhere else.
+    /// <see cref="Url"/>, so a card can't redirect requests -- and the key -- somewhere else. Naming any
+    /// off-loopback host here means every card address must be https, loopback ones included.
     /// </summary>
     public List<string> AllowedHosts { get; set; } = [];
 }

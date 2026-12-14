@@ -101,8 +101,8 @@ internal sealed class RemoteAgentConnector : IRemoteAgentConnector, IDisposable
         }
 
         var allowedHosts = options.AllowedHosts.Count > 0 ? options.AllowedHosts : [url.Authority];
-#pragma warning disable MAAI001 // experimental in MAF 1.29; http only for a loopback agent
-        var agentOptions = new A2AAgentOptions { Name = options.Name, AllowAgentCardHostsInsecureHttp = url.IsLoopback };
+#pragma warning disable MAAI001 // experimental in MAF 1.29; http only when every host a card may name is loopback
+        var agentOptions = new A2AAgentOptions { Name = options.Name, AllowAgentCardHostsInsecureHttp = AllowsInsecureCardHosts(allowedHosts) };
 #pragma warning restore MAAI001
         var agent = await new A2ACardResolver(url, http).GetAIAgentAsync(
             allowedHosts,
@@ -124,6 +124,16 @@ internal sealed class RemoteAgentConnector : IRemoteAgentConnector, IDisposable
             _clients.Clear();
         }
     }
+
+    /// <summary>Whether a card may point at plain-http addresses: only when every host it may name is loopback.</summary>
+    /// <remarks>
+    /// MAF's switch is all-or-nothing: once on, it accepts http for every allowed host. Keying it on the configured URL
+    /// alone would let a loopback agent whose <see cref="RemoteAgentOptions.AllowedHosts"/> names a remote host send
+    /// the remote host the API key in clear text. So with any off-loopback host allowed, every card address must be
+    /// https, loopback ones included.
+    /// </remarks>
+    internal static bool AllowsInsecureCardHosts(IEnumerable<string> allowedHosts) =>
+        allowedHosts.All(host => Uri.TryCreate("http://" + host.Trim(), UriKind.Absolute, out var uri) && uri.IsLoopback);
 
     private static HttpClient CreateClient(RemoteAgentOptions options)
     {

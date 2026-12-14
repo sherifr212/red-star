@@ -833,6 +833,43 @@ public sealed class SubAgentPoolTests
         Assert.DoesNotContain("secret", ex.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task RemoteConnector_AcceptsPlainHttpCards_WhenEveryAllowedHostIsLoopback()
+    {
+        await using var agent = await InMemoryA2AConnection.StartAsync(
+            new ScriptedHandler(0, turn => turn.ReplyAsync("ok"), CancellationToken.None), "local");
+        using var connector = new RemoteAgentConnector(
+            [new RemoteAgentOptions { Name = "local", Url = agent.Endpoint.ToString(), AllowedHosts = [agent.Endpoint.Authority, "127.0.0.1:9000"] }],
+            _ => agent.Http);
+
+        await using var connection = await connector.ConnectAsync("local", "", CancellationToken.None);
+
+        Assert.NotNull(connection.Agent);
+    }
+
+    [Fact]
+    public async Task RemoteConnector_RefusesPlainHttpCards_WhenAnAllowedHostIsOffLoopback()
+    {
+        // MAF's http switch covers every allowed host, so a loopback agent that also allows a remote host must not turn
+        // it on: a card could then send the API key to that host in clear text.
+        await using var agent = await InMemoryA2AConnection.StartAsync(
+            new ScriptedHandler(0, turn => turn.ReplyAsync("ok"), CancellationToken.None), "local");
+        using var connector = new RemoteAgentConnector(
+            [new RemoteAgentOptions { Name = "local", Url = agent.Endpoint.ToString(), AllowedHosts = [agent.Endpoint.Authority, "agents.example.com"] }],
+            _ => agent.Http);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => connector.ConnectAsync("local", "", CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(new[] { "localhost" }, true)]
+    [InlineData(new[] { "127.0.0.1:5000", "[::1]:5000", "localhost:8080" }, true)]
+    [InlineData(new[] { "localhost", "agents.example.com" }, false)]
+    [InlineData(new[] { "192.168.1.20:8080" }, false)]
+    [InlineData(new[] { "not a host" }, false)]
+    public void RemoteConnector_AllowsPlainHttpCardHosts_OnlyWhenAllAreLoopback(string[] hosts, bool expected) =>
+        Assert.Equal(expected, RemoteAgentConnector.AllowsInsecureCardHosts(hosts));
+
     private sealed class HangingRemoteConnector(params RemoteAgentInfo[] agents) : IRemoteAgentConnector
     {
         public IReadOnlyList<RemoteAgentInfo> Agents { get; } = agents;

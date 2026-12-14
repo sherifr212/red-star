@@ -122,7 +122,7 @@ agent from configuration.
   - **Address checks.** A configured `Url` must be `https` unless it is loopback; that is checked at startup,
     because the very first request (the card) already carries `ApiKey`. Card addresses are checked before
     anything is sent to them: only the URL's host, or `AllowedHosts`, may receive requests, and plain http only
-    on loopback. `ApiKey` goes only into the `Authorization` header.
+    when every allowed host is loopback (MAF's http switch covers them all; `AllowsInsecureCardHosts`). `ApiKey` goes only into the `Authorization` header.
   - **HTTP clients.** Each agent and each child gets its own `HttpClient`, not a typed factory client, because
     each carries its own credentials and has no overall timeout.
 - **Progress is liveness, not content.** `SubAgentWorker.ProgressObserver` sends a note per step and per tool

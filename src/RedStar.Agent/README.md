@@ -87,7 +87,7 @@ Microsoft Agent Framework's A2A client (`Microsoft.Agents.AI.A2A`). There is no 
   brief, its reply is capped the same way, and it can take follow-ups. One that asks a question back
   (`input-required`) comes back with status `input_required`.
 - Card addresses are checked before anything is sent. Only the configured URL's host (or `AllowedHosts`) may
-  receive requests, and plain `http` is accepted only on loopback, so a card can't steer your key elsewhere.
+  receive requests, and plain `http` is accepted only when every allowed host is loopback, so a card can't steer your key elsewhere.
 
 ### Claude Code as a sub-agent
 
