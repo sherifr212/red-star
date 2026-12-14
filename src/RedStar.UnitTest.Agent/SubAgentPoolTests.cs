@@ -771,7 +771,7 @@ public sealed class SubAgentPoolTests
     [Theory]
     [InlineData(@"C:\app\RedStar.Agent.exe", false)]
     [InlineData(@"C:\Program Files\dotnet\dotnet.exe", true)]
-    public void Launcher_StartsTheWorkerCommand_OnTheResolvedProviderAndModel_WithItsOwnTapeAndToken(string processPath, bool viaMuxer)
+    public void Launcher_StartsTheWorkerCommand_OnTheTasksProviderAndModel_WithItsOwnTapeAndToken(string processPath, bool viaMuxer)
     {
         var info = ProcessSubAgentLauncher.BuildStartInfo(processPath, @"C:\app\RedStar.Agent.dll", "Kilo", "kilo-auto/free", "main__sub__4", "t0k3n");
 

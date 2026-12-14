@@ -55,8 +55,9 @@ internal interface ISubAgentLauncher
 /// <remarks>
 /// <para>The child reads the same <c>appsettings*.json</c> and inherits the environment, so it uses the same
 /// provider settings and the same <c>TapeAgent:*</c> settings (tape directory, <c>Ephemeral</c>, ...). It gets
-/// the orchestrator's <em>resolved</em> provider and model as flags, so it can't land on a different model when the
-/// orchestrator's came from a default. Its tape name goes in as <c>TapeAgent__Session</c>, the ordinary config
+/// the provider and model its task names as flags (<see cref="LaunchAsync"/>'s <c>provider</c> and <c>model</c>):
+/// a sub-agent never inherits the orchestrator's, and the flags override any <c>DefaultProvider</c> or
+/// <c>DefaultModel</c> in the shared configuration. Its tape name goes in as <c>TapeAgent__Session</c>, the ordinary config
 /// key, so every sub-agent records to its own tape and "one process per tape" still holds. A fresh random token in
 /// <see cref="SubAgentA2A.TokenEnvironmentVariable"/> guards its endpoint.</para>
 /// <para>Stdin carries nothing but the child's lifetime: the child exits when it closes, so it can't outlive an

@@ -13,8 +13,8 @@ namespace RedStar.Agent.Commands;
 
 /// <summary>
 /// Settings of the hidden <c>worker</c> command. Like the main command it takes only the provider and its model:
-/// the orchestrator passes its resolved values, and everything else comes from the same configuration (the
-/// sub-agent's tape name arrives as the <c>TapeAgent__Session</c> environment variable).
+/// the orchestrator passes the ones the sub-agent's task names (never its own), and everything else comes from the
+/// same configuration (the sub-agent's tape name arrives as the <c>TapeAgent__Session</c> environment variable).
 /// </summary>
 internal sealed class WorkerSettings : CommandSettings
 {
