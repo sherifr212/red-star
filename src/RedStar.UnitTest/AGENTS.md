@@ -27,7 +27,7 @@ There is one test class per Base type or provider, named `<Subject>Tests`:
     `LMStudioMcpLiveTests`.
   - GoogleAI: `GoogleAIAgentFactoryTests`, `GoogleAIModelsClientTests`, `GoogleAIHostedToolsTests`,
     `GoogleAIAgentResponseExtractorTests`, `GoogleAIThoughtSignaturePreservationTests`.
-  - OpenRouter and Kilo: `OpenRouterTests`, `KiloTests`, one file each covering options, factory, headers on
+  - OpenRouter, Kilo and IBM Bob: `OpenRouterTests`, `KiloTests`, `IBMBobTests`, one file each covering options, factory, headers on
     the wire, and models client.
   - ClaudeCode: `ClaudeCodeStreamJsonParserTests`, `ClaudeCodeAgentResponseExtractorTests`.
 

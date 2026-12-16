@@ -39,7 +39,8 @@ public sealed class RedStarOptions
     /// first and determines which single nested agent section under <see cref="Agents"/> the remaining
     /// overrides land on -- <see cref="AgentNames.LMStudio"/> (case-insensitive) routes to
     /// <see cref="AgentsOptions.LMStudio"/>, <see cref="AgentNames.GoogleAI"/> routes to
-    /// <see cref="AgentsOptions.GoogleAI"/>, <see cref="AgentNames.Kilo"/> routes to <see cref="AgentsOptions.Kilo"/>, <see cref="AgentNames.ClaudeCode"/> routes to
+    /// <see cref="AgentsOptions.GoogleAI"/>, <see cref="AgentNames.Kilo"/> routes to <see cref="AgentsOptions.Kilo"/>, <see cref="AgentNames.IBMBob"/> routes to
+    /// <see cref="AgentsOptions.IBMBob"/>, <see cref="AgentNames.ClaudeCode"/> routes to
     /// <see cref="AgentsOptions.ClaudeCode"/> (<paramref name="baseUrl"/> is meaningless there -- ClaudeCode is
     /// a subprocess agent, not an HTTP one -- and is silently ignored; <paramref name="claudeCode"/> carries
     /// its own extra overrides instead; <paramref name="googleAI"/> similarly carries
@@ -117,6 +118,19 @@ public sealed class RedStarOptions
             return clone;
         }
 
+        if (string.Equals(clone.Agent, AgentNames.IBMBob, StringComparison.OrdinalIgnoreCase))
+        {
+            var bob = clone.Agents.IBMBob;
+            var overriddenBob = bob with
+            {
+                BaseUrl = string.IsNullOrWhiteSpace(baseUrl) ? bob.BaseUrl : baseUrl,
+                ApiKey = string.IsNullOrWhiteSpace(apiKey) ? bob.ApiKey : apiKey,
+                DefaultModel = string.IsNullOrWhiteSpace(defaultModel) ? bob.DefaultModel : defaultModel,
+            };
+            clone.Agents = clone.Agents with { IBMBob = overriddenBob };
+            return clone;
+        }
+
         if (string.Equals(clone.Agent, AgentNames.LMStudio, StringComparison.OrdinalIgnoreCase))
         {
             var lmStudio = clone.Agents.LMStudio;
@@ -179,6 +193,35 @@ public sealed record AgentsOptions
     public GoogleAIAgentOptions GoogleAI { get; set; } = new();
     public OpenRouterAgentOptions OpenRouter { get; set; } = new();
     public KiloAgentOptions Kilo { get; set; } = new();
+    public IBMBobAgentOptions IBMBob { get; set; } = new();
+
+    /// <summary>
+    /// The non-blank, trimmed names of the environment variables providers read their keys from
+    /// (<see cref="IBMBobAgentOptions.ApiKeyEnvironmentVariable"/>, <see cref="KiloAgentOptions.ApiKeyEnvironmentVariable"/>).
+    /// Hosts that run commands hide these from the commands' environment.
+    /// </summary>
+    public IReadOnlyList<string> GetApiKeyEnvironmentVariables() =>
+        [.. new[] { IBMBob.ApiKeyEnvironmentVariable, Kilo.ApiKeyEnvironmentVariable }
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    /// <summary>
+    /// Every provider key this configuration resolves to, configured or read from a named variable, distinct and
+    /// trimmed. Hosts that run commands use it to hide any variable holding one of these values, whatever its name.
+    /// The values are secrets: compare against them, never log or print them.
+    /// </summary>
+    /// <param name="getEnvironmentVariable">Lookup override for tests; defaults to the process environment.</param>
+    public IReadOnlyList<string> GetResolvedApiKeys(Func<string, string?>? getEnvironmentVariable = null) =>
+        [.. new[]
+            {
+                Unsloth.ApiKey, LMStudio.ApiKey, ClaudeCode.ApiKey, GoogleAI.ApiKey, OpenRouter.ApiKey,
+                ApiKeyEnvironment.Resolve(Kilo.ApiKey, Kilo.ApiKeyEnvironmentVariable, getEnvironmentVariable),
+                ApiKeyEnvironment.Resolve(IBMBob.ApiKey, IBMBob.ApiKeyEnvironmentVariable, getEnvironmentVariable),
+            }
+            .Where(key => !string.IsNullOrWhiteSpace(key))
+            .Select(key => key!.Trim())
+            .Distinct(StringComparer.Ordinal)];
 }
 
 /// <summary>
@@ -226,8 +269,18 @@ public sealed record KiloAgentOptions
 {
     public string BaseUrl { get; set; } = "https://ai-gateway.kilo.ai/api/v1";
 
-    /// <summary>Optional -- empty works for free models only (no Authorization header is sent).</summary>
+    /// <summary>
+    /// Optional -- empty works for free models only (no Authorization header is sent). When empty, the key may come
+    /// from the environment variable named by <see cref="ApiKeyEnvironmentVariable"/> instead.
+    /// </summary>
     public string ApiKey { get; set; } = "";
+
+    /// <summary>
+    /// Environment variable to read the key from when <see cref="ApiKey"/> is empty, read when the agent or models
+    /// client is built (see <see cref="ApiKeyEnvironment"/>). Empty (the default) turns the fallback off, keeping
+    /// anonymous free-model use. This names the variable, it never holds the key itself.
+    /// </summary>
+    public string ApiKeyEnvironmentVariable { get; set; } = "";
 
     /// <summary>
     /// Kilo model id: a <c>vendor/model</c> slug (e.g. <c>anthropic/claude-sonnet-4.5</c>) or a Kilo routing id
@@ -240,6 +293,49 @@ public sealed record KiloAgentOptions
 
     /// <summary>Sent as <c>X-KiloCode-OrganizationId</c> when set, scoping usage to a Kilo organization.</summary>
     public string OrganizationId { get; set; } = "";
+}
+
+/// <summary>
+/// IBM Bob agent settings, nested at <c>RedStar:Agents:IBMBob:*</c>. Bob's inference API is an OpenAI-compatible
+/// chat-completions endpoint (see <see cref="RedStar.Base.Agents.IBMBob.IBMBobAgentFactory"/>) that authenticates
+/// with an API key created at https://bob.ibm.com (subscription instance, API key management). A key is required.
+/// </summary>
+public sealed record IBMBobAgentOptions
+{
+    /// <summary>The default for <see cref="ApiKeyEnvironmentVariable"/>.</summary>
+    public const string DefaultApiKeyEnvironmentVariable = "IBM_BOB_API_KEY";
+
+    public string BaseUrl { get; set; } = "https://api.us-east.bob.ibm.com/inference/v1";
+
+    /// <summary>
+    /// The API key. Leave it empty (the default) to read the key from the environment variable named by
+    /// <see cref="ApiKeyEnvironmentVariable"/> at the moment the agent or models client is built, so the key never
+    /// has to sit in a config file. Sent as <c>Authorization: Apikey &lt;key&gt;</c>; never logged.
+    /// </summary>
+    public string ApiKey { get; set; } = "";
+
+    /// <summary>
+    /// Environment variable to read the key from when <see cref="ApiKey"/> is empty. Defaults to
+    /// <c>IBM_BOB_API_KEY</c>, the name community Bob clients also use. Empty turns the fallback off. This names
+    /// the variable, it never holds the key itself.
+    /// </summary>
+    public string ApiKeyEnvironmentVariable { get; set; } = DefaultApiKeyEnvironmentVariable;
+
+    /// <summary>
+    /// Bob model alias to chat with, checked against <see cref="RedStar.Base.Agents.IBMBob.IBMBobModelsClient"/>'s
+    /// list before chatting. Defaults to <c>premium</c>, an alias community clients report working; if a key's
+    /// catalog lacks it, model selection fails with a clear message and <c>models</c> shows the available ones.
+    /// </summary>
+    public string DefaultModel { get; set; } = "premium";
+
+    /// <summary>
+    /// Sent as <c>x-team-id</c> when set. IBM's docs say a <i>General</i> API key must name the team on inference
+    /// requests; an <i>Inference</i> key is already scoped to one team and needs nothing here.
+    /// </summary>
+    public string TeamId { get; set; } = "";
+
+    /// <summary>Sent as <c>x-instance-id</c> when set: the Bob subscription instance to route to. Optional.</summary>
+    public string InstanceId { get; set; } = "";
 }
 
 /// <summary>Unsloth agent connection/behavior settings, nested at <c>RedStar:Agents:Unsloth:*</c>.</summary>

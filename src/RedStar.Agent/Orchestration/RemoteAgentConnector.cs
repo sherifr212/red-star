@@ -162,7 +162,14 @@ internal sealed class RemoteAgentConnector : IRemoteAgentConnector, IDisposable
         public static readonly TimeSpan CancelTimeout = TimeSpan.FromSeconds(10);
 
         private string? _runningTask;
-        private Task _cancel = Task.CompletedTask;
+
+        /// <summary>
+        /// The in-flight cancel request task; <c>null</c> until <see cref="Kill"/> fires one. Written under
+        /// <see cref="_cancelLock"/> and read in <see cref="DisposeAsync"/> (which may race with <see cref="Kill"/>)
+        /// to ensure <see cref="DisposeAsync"/> always awaits the most recently assigned task.
+        /// </summary>
+        private Task? _cancel;
+        private readonly Lock _cancelLock = new();
 
         public AIAgent Agent { get; } = agent;
 
@@ -196,11 +203,22 @@ internal sealed class RemoteAgentConnector : IRemoteAgentConnector, IDisposable
         {
             if (Interlocked.Exchange(ref _runningTask, null) is { } taskId && Agent.GetService<IA2AClient>() is { } client)
             {
-                _cancel = CancelAsync(client, taskId);
+                lock (_cancelLock)
+                {
+                    _cancel = CancelAsync(client, taskId);
+                }
             }
         }
 
-        public async ValueTask DisposeAsync() => await _cancel.ConfigureAwait(false);
+        public async ValueTask DisposeAsync()
+        {
+            Task? cancel;
+            lock (_cancelLock) { cancel = _cancel; }
+            if (cancel is not null)
+            {
+                await cancel.ConfigureAwait(false);
+            }
+        }
 
         private static async Task CancelAsync(IA2AClient client, string taskId)
         {

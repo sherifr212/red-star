@@ -22,6 +22,22 @@ internal sealed class WorkspaceToolOptions
 
     /// <summary>The most characters of tool output recorded on the tape (and shown to the model) per call.</summary>
     public int MaxOutputChars { get; set; } = 12_000;
+
+    /// <summary>
+    /// Environment variables that hold provider keys outside the <c>RedStar__*</c> namespace (the providers'
+    /// <c>ApiKeyEnvironmentVariable</c> settings, see <see cref="RedStar.Base.AgentsOptions.GetApiKeyEnvironmentVariables"/>),
+    /// removed from <c>shell_run</c>'s environment. Filled by <see cref="AgentOptionsFactory"/>'s <c>Build</c> from
+    /// the provider settings; <c>internal</c>, so configuration never binds it.
+    /// </summary>
+    internal List<string> HiddenEnvironmentVariables { get; set; } = [];
+
+    /// <summary>
+    /// The provider keys this run resolved (<see cref="RedStar.Base.AgentsOptions.GetResolvedApiKeys"/>): any
+    /// variable whose value is one of them is removed from <c>shell_run</c>'s environment, whatever its name (a
+    /// key copied from <c>KILO_PAT_KEY</c> into <c>RedStar__Agents__Kilo__ApiKey</c>, say). Secrets: only compared,
+    /// never logged, printed or serialized; <c>internal</c>, so configuration never binds it.
+    /// </summary>
+    internal List<string> HiddenEnvironmentValues { get; set; } = [];
 }
 
 /// <summary>The per-run web UI (<c>TapeAgent:Ui</c>), served by <c>redstar-agent ui</c>.</summary>

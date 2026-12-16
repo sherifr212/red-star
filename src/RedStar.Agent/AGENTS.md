@@ -199,7 +199,13 @@ dispatched through `TapeTools` like every other tool, so the runner loop is unch
 - **Confinement.** `Workspace` resolves every path against the root (the process's current directory) and refuses
   one that leads outside it, one that passes through a link or junction (`ReparsePoint`), and a write under
   `.git`. `shell_run` runs with the workspace as its working directory and an environment without `RedStar__*`
-  and `REDSTAR_*`; a command itself is not sandboxed, and the docs say so.
+  and `REDSTAR_*`, without the providers' key variables (`IBM_BOB_API_KEY` always, plus every
+  `ApiKeyEnvironmentVariable` name: `WorkspaceToolOptions.HiddenEnvironmentVariables`), and without any variable
+  whose value is one of the run's resolved provider keys, whatever its name (`HiddenEnvironmentValues`, from
+  `AgentsOptions.GetResolvedApiKeys`; values under 8 characters never match). The value list exists because a key
+  copied from, say, `KILO_PAT_KEY` into `RedStar__Agents__Kilo__ApiKey` was still readable through the original.
+  Both lists are filled by `AgentOptionsFactory.Build` and are secrets: never log them. A command itself is not
+  sandboxed, and the docs say so.
 - **Grants.** The parent gets every tool in `TapeAgent:Tools:Available` (all when empty, `AgentCommand.AvailableTools`).
   A local sub-agent gets exactly what its task grants, fixed at spawn. Claude Code gets no grant (its own
   `AllowedTools` apply) but must work inside the workspace: `AgentCommand.ClaudeCode` refuses a
@@ -259,7 +265,7 @@ configuration-only by design. Don't add flags for them; that was an explicit dec
 `AgentOptionsFactory.Build`:
 
 - **Sources.** It binds `appsettings.json`, then `appsettings.local.json`, then env vars, using the same
-  `RedStar:Agents:{GoogleAI,LMStudio,OpenRouter,Kilo}` sections as `redstar`.
+  `RedStar:Agents:{GoogleAI,LMStudio,OpenRouter,Kilo,IBMBob}` sections as `redstar`.
 - **`RedStar:Agent` is ignored,** so a `RedStar__Agent=Unsloth` set for the CLI can't leak in.
 - **Provider precedence:** `--agent`, then `TapeAgent:DefaultProvider`, then GoogleAI. Values are matched
   case-insensitively against `SupportedAgents`. An unsupported value is an `ArgumentException` that names its
@@ -299,7 +305,8 @@ The single place that switches on the provider. The runtime above it sees only a
 | GoogleAI | none: `DefaultModel` must be non-blank | factory throws without an API key |
 | LMStudio | list via `LMStudioModelsClient`, then `SelectDefault(allowJitLoad: true)` | MCP plugins are never enabled here (no plugin ids passed) |
 | OpenRouter | list, then `SelectDefault`; model must be listed | key required |
-| Kilo | list, then `SelectDefault`; model must be listed | no key: startup notes that only free models work |
+| Kilo | list, then `SelectDefault`; model must be listed | no key (config or the variable `ApiKeyEnvironmentVariable` names): startup notes that only free models work |
+| IBMBob | list via `GET /model/info`, then `SelectDefault`; model must be listed | key required, from config or the `IBM_BOB_API_KEY` environment variable (which `worker` children inherit) |
 
 No tools and no `IDocumentStore` are passed to the factories. There is no Marten/Postgres dependency and no
 telemetry exporter here; the tape is the record.

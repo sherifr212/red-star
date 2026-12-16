@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 
 using RedStar.Agent.Configuration;
+using RedStar.Base;
 
 namespace RedStar.Agent.Tools;
 
@@ -102,7 +103,7 @@ internal sealed class WorkspaceTools
         {
             List => Task.FromResult(ListFiles(args)),
             Read => ReadFileAsync(args, cancellationToken),
-            Search => Task.FromResult(SearchFiles(args, cancellationToken)),
+            Search => SearchFilesAsync(args, cancellationToken),
             Write => WriteFileAsync(args, cancellationToken),
             Edit => EditFileAsync(args, cancellationToken),
             Shell => RunShellAsync(args, progress, cancellationToken),
@@ -191,7 +192,11 @@ internal sealed class WorkspaceTools
         return new ToolOutcome(header + "\n" + text.ToString().TrimEnd('\n'));
     }
 
-    private ToolOutcome SearchFiles(ToolArguments args, CancellationToken cancellationToken)
+    /// <summary>
+    /// Depth-first, alphabetical within each directory (see <see cref="Walk"/>). Uses
+    /// <see cref="File.ReadAllTextAsync"/> to avoid blocking the thread pool on large workspaces.
+    /// </summary>
+    private async Task<ToolOutcome> SearchFilesAsync(ToolArguments args, CancellationToken cancellationToken)
     {
         var pattern = args.RequireString("pattern");
         var root = _workspace.Resolve(args.GetString("path"));
@@ -222,7 +227,7 @@ internal sealed class WorkspaceTools
             string[] lines;
             try
             {
-                var content = File.ReadAllText(file);
+                var content = await File.ReadAllTextAsync(file, cancellationToken).ConfigureAwait(false);
                 if (content.Contains('\0', StringComparison.Ordinal))
                 {
                     continue;
@@ -358,7 +363,8 @@ internal sealed class WorkspaceTools
         }
 
         var timeout = TimeSpan.FromSeconds(Math.Clamp(args.GetInt("timeout_seconds") ?? _options.ShellTimeoutSeconds, 1, Math.Max(1, _options.ShellTimeoutSeconds)));
-        var startInfo = ShellStartInfo(_options.Shell, command, directory);
+        var startInfo = ShellStartInfo(
+            _options.Shell, command, directory, _options.HiddenEnvironmentVariables, _options.HiddenEnvironmentValues);
         using var process = new Process { StartInfo = startInfo };
         var output = new StringBuilder();
         var outputLock = new Lock();
@@ -438,9 +444,17 @@ internal sealed class WorkspaceTools
     /// <summary>How to run one command line in the configured shell, with the workspace as its directory.</summary>
     /// <remarks>
     /// The environment loses every <c>RedStar__*</c> and <c>REDSTAR_*</c> variable (provider keys, a worker's token),
-    /// so a command can't print them into a tape or the UI.
+    /// so a command can't print them into a tape or the UI. Keys a provider reads from a variable of its own name go
+    /// too: <paramref name="hiddenVariables"/> (from <see cref="WorkspaceToolOptions.HiddenEnvironmentVariables"/>)
+    /// and, always, IBM Bob's default <c>IBM_BOB_API_KEY</c>, so even a <see cref="WorkspaceTools"/> built without
+    /// options never exposes it. And since a key can sit in a variable of any name (the user's <c>KILO_PAT_KEY</c>,
+    /// copied into <c>RedStar__Agents__Kilo__ApiKey</c>), every variable whose trimmed value equals one of
+    /// <paramref name="hiddenValues"/> (the run's resolved provider keys) goes as well. Values shorter than
+    /// <see cref="MinHiddenValueLength"/> are not matched, so a short placeholder can't strip unrelated variables.
     /// </remarks>
-    internal static ProcessStartInfo ShellStartInfo(string configuredShell, string command, string directory)
+    internal static ProcessStartInfo ShellStartInfo(
+        string configuredShell, string command, string directory, IEnumerable<string>? hiddenVariables = null,
+        IEnumerable<string>? hiddenValues = null)
     {
         var shell = configuredShell.Trim().ToLowerInvariant();
         if (shell.Length == 0)
@@ -485,9 +499,18 @@ internal sealed class WorkspaceTools
                 throw new InvalidOperationException($"TapeAgent:Tools:Shell '{configuredShell}' is not supported; use pwsh, powershell, cmd, bash or sh.");
         }
 
-        foreach (var name in startInfo.Environment.Keys.ToList())
+        var hidden = new HashSet<string>(hiddenVariables ?? [], StringComparer.OrdinalIgnoreCase)
         {
-            if (name.StartsWith("RedStar__", StringComparison.OrdinalIgnoreCase) || name.StartsWith("REDSTAR_", StringComparison.OrdinalIgnoreCase))
+            IBMBobAgentOptions.DefaultApiKeyEnvironmentVariable,
+        };
+        var secrets = new HashSet<string>(
+            (hiddenValues ?? []).Where(v => v is not null).Select(v => v.Trim()).Where(v => v.Length >= MinHiddenValueLength),
+            StringComparer.Ordinal);
+        foreach (var (name, value) in startInfo.Environment.ToList())
+        {
+            if (name.StartsWith("RedStar__", StringComparison.OrdinalIgnoreCase) || name.StartsWith("REDSTAR_", StringComparison.OrdinalIgnoreCase)
+                || hidden.Contains(name)
+                || (value is not null && secrets.Contains(value.Trim())))
             {
                 startInfo.Environment.Remove(name);
             }
@@ -495,6 +518,9 @@ internal sealed class WorkspaceTools
 
         return startInfo;
     }
+
+    /// <summary>The shortest value <see cref="ShellStartInfo"/> matches against the hidden key values.</summary>
+    internal const int MinHiddenValueLength = 8;
 
     private static bool OnPath(string file) =>
         (Environment.GetEnvironmentVariable("PATH") ?? "")
@@ -511,7 +537,12 @@ internal sealed class WorkspaceTools
                 }
             });
 
-    /// <summary>Entries under <paramref name="directory"/>, never following links, skipping <see cref="SkippedFolders"/> when recursing.</summary>
+    /// <summary>
+    /// Entries under <paramref name="directory"/>, never following links, skipping <see cref="SkippedFolders"/> when
+    /// recursing. Traversal order: depth-first, alphabetical within each directory (sub-directories pushed in
+    /// reverse order so they pop alphabetically). Files and sub-directories within a level are sorted
+    /// case-insensitively; directories are visited before their siblings that sort after them.
+    /// </summary>
     private static IEnumerable<string> Walk(string directory, bool recursive)
     {
         var pending = new Stack<string>();

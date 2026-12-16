@@ -34,8 +34,9 @@ A .NET 10 toolkit for talking to LLM backends through one abstraction: the Micro
 | `LMStudio` | OpenAI SDK, or native `/api/v1/chat` when MCP plugins are on | optional | native `GET /api/v0/models` (load state, JIT loading) | yes | yes |
 | `GoogleAI` (agent default) | `Google.GenAI` SDK (not OpenAI-compatible) | key required | `GET v1beta/models` | yes | yes |
 | `OpenRouter` | OpenAI SDK | key required | `GET /models` | yes | yes |
-| `Kilo` | OpenAI SDK | optional (free models are anonymous) | `GET /models` (public) | yes | yes |
+| `Kilo` | OpenAI SDK | optional (free models are anonymous); config or a named env var | `GET /models` (public) | yes | yes |
 | `ClaudeCode` | `claude` CLI subprocess, stream-json | CLI login or API key | fixed alias catalog | yes | as a sub-agent only (`claude-code`) |
+| `IBMBob` | OpenAI SDK, `Authorization: Apikey` | key required (config or `IBM_BOB_API_KEY`) | `GET /model/info` (LiteLLM-shaped) | yes | yes |
 
 Provider names are the plain strings in `AgentNames` (matched case-insensitively), not an enum.
 

@@ -52,20 +52,36 @@ internal interface ISubAgentConnection : IAsyncDisposable
 }
 
 /// <summary>Starts local sub-agents. Production starts child processes; tests host workers in memory.</summary>
+/// <remarks>
+/// If a launcher implementation does NOT support tool grants (e.g. in-memory test launchers), it must override
+/// <see cref="SupportsTools"/> to return <see langword="false"/>. The default <see cref="LaunchAsync"/> overload
+/// with an <c>IReadOnlyList&lt;string&gt; tools</c> parameter throws for any non-empty grant, so an implementation
+/// that accepts grants must also override that overload. Always check <see cref="SupportsTools"/> at startup
+/// before passing any grants rather than relying on a runtime exception.
+/// </remarks>
 internal interface ISubAgentLauncher
 {
+    /// <summary>
+    /// Whether this launcher accepts a non-empty <c>tools</c> list in <see cref="LaunchAsync"/>. Defaults to
+    /// <see langword="true"/> (overridden to <see langword="false"/> by implementations that cannot forward
+    /// grants, e.g. the in-memory test launcher). Check this before passing any grants.
+    /// </summary>
+    bool SupportsTools => true;
+
     /// <summary>Starts a sub-agent that records to <paramref name="tapeName"/>, on the task's provider and model, and connects to it.</summary>
     Task<ISubAgentConnection> LaunchAsync(string tapeName, string provider, string model, CancellationToken cancellationToken);
 
     /// <summary>
     /// Starts a sub-agent with the workspace tools its orchestrator grants it (fixed for its life). A launcher that
-    /// can't grant tools refuses any.
+    /// can't grant tools (<see cref="SupportsTools"/> is <see langword="false"/>) refuses any non-empty list.
+    /// <para><b>Implementations that support grants must override this.</b> The default throws for a non-empty list;
+    /// it does not call the overload above.</para>
     /// </summary>
     Task<ISubAgentConnection> LaunchAsync(
         string tapeName, string provider, string model, IReadOnlyList<string> tools, CancellationToken cancellationToken) =>
         tools.Count == 0
             ? LaunchAsync(tapeName, provider, model, cancellationToken)
-            : throw new InvalidOperationException("This launcher cannot grant workspace tools.");
+            : throw new InvalidOperationException("This launcher cannot grant workspace tools; check SupportsTools before passing a non-empty grant.");
 }
 
 /// <summary>

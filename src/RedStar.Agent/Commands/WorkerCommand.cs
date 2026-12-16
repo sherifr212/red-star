@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Text;
 
 using RedStar.Agent.Configuration;
@@ -12,20 +11,12 @@ using Spectre.Console.Cli;
 namespace RedStar.Agent.Commands;
 
 /// <summary>
-/// Settings of the hidden <c>worker</c> command. Like the main command it takes only the provider and its model:
-/// the orchestrator passes the ones the sub-agent's task names (never its own), and everything else comes from the
-/// same configuration (the sub-agent's tape name arrives as the <c>TapeAgent__Session</c> environment variable).
+/// Settings of the hidden <c>worker</c> command. Like the main command it takes only the provider and its model
+/// (via <see cref="ProviderSettings"/>): the orchestrator passes the ones the sub-agent's task names (never its
+/// own), and everything else comes from the same configuration (the sub-agent's tape name arrives as the
+/// <c>TapeAgent__Session</c> environment variable).
 /// </summary>
-internal sealed class WorkerSettings : CommandSettings
-{
-    [CommandOption("--agent")]
-    [Description("Model provider (set by the orchestrator).")]
-    public string? Agent { get; set; }
-
-    [CommandOption("-m|--model")]
-    [Description("The provider's model id (set by the orchestrator).")]
-    public string? Model { get; set; }
-}
+internal sealed class WorkerSettings : ProviderSettings { }
 
 /// <summary>
 /// <c>redstar-agent worker</c>: a sub-agent process, started by an orchestrator (<see cref="ProcessSubAgentLauncher"/>),

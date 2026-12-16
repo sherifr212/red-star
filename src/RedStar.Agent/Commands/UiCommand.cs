@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 
 using RedStar.Agent.Configuration;
@@ -11,17 +10,11 @@ using Spectre.Console.Cli;
 
 namespace RedStar.Agent.Commands;
 
-/// <summary>Options of <see cref="UiCommand"/>: the provider and its model, as for the console run.</summary>
-internal sealed class UiSettings : CommandSettings
-{
-    [CommandOption("--agent")]
-    [Description("Model provider: \"GoogleAI\", \"LMStudio\", \"OpenRouter\" or \"Kilo\". Default: TapeAgent:DefaultProvider from configuration, else GoogleAI.")]
-    public string? Agent { get; set; }
-
-    [CommandOption("-m|--model")]
-    [Description("The provider's model id. Overrides RedStar:Agents:<Agent>:DefaultModel.")]
-    public string? Model { get; set; }
-}
+/// <summary>
+/// Options for <c>redstar-agent ui</c>: the provider and its model, shared with every command via
+/// <see cref="ProviderSettings"/>.
+/// </summary>
+internal sealed class UiSettings : ProviderSettings { }
 
 /// <summary>
 /// <c>redstar-agent ui</c>: one parent agent run with its own web UI. The run (tape, sub-agents, workspace) is the
@@ -53,9 +46,12 @@ internal sealed class UiCommand(ProviderAgentBuilder providerAgentBuilder) : Asy
                     bridge, run.TapeOptions.Ui.Port, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
+            // Kestrel throws IOException on bind errors on some platforms and InvalidOperationException
+            // ("Failed to bind to address") on others; OperationCanceledException propagates normally.
             err.MarkupLine($"[red]Could not start the UI on port {run.TapeOptions.Ui.Port}:[/] {Markup.Escape(ex.Message)}");
+            err.MarkupLine($"[grey]({ex.GetType().Name})[/]");
             return 1;
         }
 

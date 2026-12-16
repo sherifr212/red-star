@@ -8,8 +8,8 @@ Scoped guide for `src/RedStar.Base`, the client library both apps build on. Read
 
 | Path / namespace | Contents |
 | --- | --- |
-| `RedStar.Base` (root) | Agent-agnostic core: `RedStarOptions` (+ nested option records), `AgentNames`, `ChatSession`, `IAgentResponseExtractor` / `WebSearchResult` |
-| `Agents/<Provider>/` (`RedStar.Base.Agents.<Provider>`) | One folder per provider: `Unsloth`, `LMStudio`, `GoogleAI`, `OpenRouter`, `Kilo`, `ClaudeCode` |
+| `RedStar.Base` (root) | Agent-agnostic core: `RedStarOptions` (+ nested option records), `AgentNames`, `ApiKeyEnvironment`, `ChatSession`, `IAgentResponseExtractor` / `WebSearchResult` |
+| `Agents/<Provider>/` (`RedStar.Base.Agents.<Provider>`) | One folder per provider: `Unsloth`, `LMStudio`, `GoogleAI`, `OpenRouter`, `Kilo`, `IBMBob`, `ClaudeCode` |
 | `ModelListing/` | `IModelsClient`, `ModelInfo`, `ModelSelector`, `ModelSelectionResult`, Unsloth's `ModelsClient`, shared `ConditionalAuthHandler` |
 | `Persistence/` | Inference logging to Marten: `AgentPersistence.WithInferenceLogging`, `DbAIContextProvider` |
 | `Telemetry/` | `RedStarTelemetry`: ambient `ActivitySource`, `Meter`, `ILoggerFactory`, source-generated log methods |
@@ -37,7 +37,7 @@ Bound from the `RedStar` config section. Top-level members:
 - **`DbConnectionString`:** Marten/Postgres connection for inference logging.
 
 Each provider's section is a `record`: `UnslothAgentOptions`, `LMStudioAgentOptions`, `GoogleAIAgentOptions`,
-`OpenRouterAgentOptions`, `KiloAgentOptions`, `ClaudeCodeAgentOptions`. Provider settings never sit flat on
+`OpenRouterAgentOptions`, `KiloAgentOptions`, `IBMBobAgentOptions`, `ClaudeCodeAgentOptions`. Provider settings never sit flat on
 `RedStarOptions`.
 
 `ApplyOverrides(agent, baseUrl, apiKey, defaultModel, claudeCode, googleAI)` returns a copy with CLI overrides
@@ -75,6 +75,15 @@ no handler:
 
 - **GoogleAI:** the SDK sends `x-goog-api-key` itself.
 - **OpenRouter:** both the factory and its models client throw.
+- **IBMBob:** both throw too, after falling back to the `IBM_BOB_API_KEY` environment variable.
+
+**Keys from named variables.** IBM Bob and Kilo have an `ApiKeyEnvironmentVariable` setting: when `ApiKey` is
+blank, `ApiKeyEnvironment.Resolve` reads the key from the variable it names, at the moment the agent or models
+client is built (Bob defaults to `IBM_BOB_API_KEY`; Kilo to none, keeping anonymous use). Factories and models
+clients take an optional `getEnvironmentVariable` lookup, so tests never read the machine's variables.
+`AgentsOptions.GetApiKeyEnvironmentVariables()` and `GetResolvedApiKeys()` list those names and every key the
+configuration resolves to, for hosts that must keep keys away from commands they run (the agent's `shell_run`).
+A provider that gains such a setting must be added to both.
 
 ## Model resolution (`ModelListing/`)
 
@@ -98,7 +107,7 @@ Hosts list models and select one before building the agent, so a bad model id fa
 Unsloth in particular silently drops the stream for an unknown model, which would otherwise surface as "no
 response." The CLI does this for every HTTP provider. The agent does it for every provider except GoogleAI.
 
-Hosted gateways (OpenRouter, Kilo) report every listed model as `Loaded: true`. ClaudeCode's models client is a
+Hosted gateways (OpenRouter, Kilo, IBMBob) report every listed model as `Loaded: true`. ClaudeCode's models client is a
 fixed alias catalog, and the CLI skips selection for it.
 
 `ModelInfo`'s `Type`/`MaxContextLength`/`Quantization` are nullable. Null means "unknown", never "definitely
@@ -107,7 +116,8 @@ not embeddings".
 ## Two HTTP paths
 
 - **Model listing:** a hand-rolled `HttpClient` + `System.Text.Json` client per provider (`ModelsClient`,
-  `LMStudioModelsClient`, `GoogleAIModelsClient`, `OpenRouterModelsClient`, `KiloModelsClient`). Listing isn't
+  `LMStudioModelsClient`, `GoogleAIModelsClient`, `OpenRouterModelsClient`, `KiloModelsClient`,
+  `IBMBobModelsClient`). Listing isn't
   part of the `IChatClient` abstraction.
 - **Chat:** factory, then provider SDK, then `IChatClient`, then `AIAgent`.
 
@@ -219,7 +229,42 @@ OpenAI SDK against the Kilo AI Gateway, `https://ai-gateway.kilo.ai/api/v1`. The
   Paid models fail with Kilo's own 401.
 - **Organization header.** `OrganizationId`, when set, is sent as `X-KiloCode-OrganizationId` by
   `KiloHeaders`.
+- **Key from a variable.** `KiloHeaders.ResolveApiKey` takes `ApiKey`, or the variable named by
+  `ApiKeyEnvironmentVariable` (empty by default). An API key and a personal access token both go out as `Bearer`.
 - **Public listing.** `GET /models` is public; the Bearer header is sent only when a key is set.
+- **Extractor.** A no-op.
+
+### IBM Bob (`Agents/IBMBob`)
+
+OpenAI SDK against Bob's inference API, `https://api.us-east.bob.ibm.com/inference/v1`. Both hosts
+wire it up (`--agent IBMBob`), like OpenRouter: no `ConditionalAuthHandler`, and the model must be listed.
+
+- **Key required, read late.** `IBMBobHeaders.ResolveApiKey` takes `ApiKey`, or, when that is blank, the
+  environment variable named by `ApiKeyEnvironmentVariable` (default `IBM_BOB_API_KEY`). So the key never has to
+  sit in a config file. Factory and models client throw `InvalidOperationException` when neither holds one.
+  Both take an optional `getEnvironmentVariable` lookup so tests never read the real machine's variable.
+- **`Apikey` auth scheme.** Bob rejects `Bearer`. The SDK always sends `Bearer`, so `IBMBobHeaders.AuthPolicy`
+  overwrites `Authorization` with `Apikey <key>`. It is added at `PipelinePosition.BeforeTransport` so it runs
+  after the SDK's per-try auth policy; `PerCall` would be overwritten.
+- **Routing headers.** `TeamId`/`InstanceId` are sent as `x-team-id`/`x-instance-id` when set. A General key
+  needs the team; an Inference key doesn't.
+- **Listing.** `GET /model/info` (LiteLLM shape: `model_name` + `model_info`). Hidden (`exposed: false`) and
+  `completion_only` routes are dropped, and `mode: "embedding"` maps to `Type` `embeddings`. Every listed model is
+  `Loaded: true`. A 403 with an HTML body is Cloudflare blocking the network, and is reported as such rather
+  than as a bad key.
+- **Partly verified wire facts.** IBM doesn't document the inference API. The routing header names and the
+  `/model/info` and chat payload shapes still come from community clients (no successful response has been seen
+  yet); check them against a real call before building more on them.
+- **What a curl probe confirmed (December 2026).** Bob's origin answers `Bearer` with "invalid jwt string" and
+  parses `Apikey`, so the scheme is right. `api.jp-tok.bob.ibm.com` reaches the origin on `/inference/v1/models`,
+  `/model/info` and `/chat/completions` and answered a us-east key with "instance cannot be used in this
+  region", so those paths exist and a key only works on its own instance's regional host. Point `BaseUrl` at
+  that host.
+- **User-Agent and the Cloudflare WAF.** `IBMBobHttpClient` adds `User-Agent: RedStar/<version>` when none is
+  set, since `HttpClient` sends none. The us-east and eu-de hosts put a WAF rule ("Attention Required! / You are
+  unable to access bob.ibm.com") in front of `/inference/*` and `/model/info` that some networks hit whatever the
+  request carries, key or no key, while `/health` on the same host reaches the origin. Don't work around it by
+  imitating a browser or IBM's own client; the fix is on IBM's side (allowlisting) or another network.
 - **Extractor.** A no-op.
 
 ### Claude Code (`Agents/ClaudeCode`)

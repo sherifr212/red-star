@@ -26,6 +26,7 @@ public sealed class AgentOptionsFactoryTests
     [InlineData("GoogleAI", AgentNames.GoogleAI)]
     [InlineData("openrouter", AgentNames.OpenRouter)]
     [InlineData("KILO", AgentNames.Kilo)]
+    [InlineData("ibmbob", AgentNames.IBMBob)]
     public void AgentFlag_IsMatchedCaseInsensitively(string flag, string expected)
     {
         var (options, _) = AgentOptionsFactory.Build(Config(), new AgentOverrides(Agent: flag));
@@ -67,6 +68,7 @@ public sealed class AgentOptionsFactoryTests
     [InlineData("LMStudio")]
     [InlineData("OpenRouter")]
     [InlineData("Kilo")]
+    [InlineData("IBMBob")]
     public void ModelFlag_LandsOnTheSelectedProvider_AndConnectionSettingsStayFromConfig(string agent)
     {
         var (options, _) = AgentOptionsFactory.Build(
@@ -80,10 +82,42 @@ public sealed class AgentOptionsFactoryTests
         {
             "LMStudio" => (options.Agents.LMStudio.BaseUrl, options.Agents.LMStudio.ApiKey, options.Agents.LMStudio.DefaultModel),
             "Kilo" => (options.Agents.Kilo.BaseUrl, options.Agents.Kilo.ApiKey, options.Agents.Kilo.DefaultModel),
+            "IBMBob" => (options.Agents.IBMBob.BaseUrl, options.Agents.IBMBob.ApiKey, options.Agents.IBMBob.DefaultModel),
             _ => (options.Agents.OpenRouter.BaseUrl, options.Agents.OpenRouter.ApiKey, options.Agents.OpenRouter.DefaultModel),
         };
         Assert.Equal(("http://box/v1", "key-from-config", "vendor/model"), (baseUrl, apiKey, model));
         Assert.Equal("gemini-config", options.Agents.GoogleAI.DefaultModel);
+    }
+
+    [Theory]
+    [InlineData(null, "IBM_BOB_API_KEY")]
+    [InlineData("MY_BOB_KEY", "MY_BOB_KEY")]
+    public void IBMBobsKeyVariable_IsHiddenFromTheShell_WhateverTheProvider(string? configured, string expected)
+    {
+        var config = configured is null ? Config() : Config(("RedStar:Agents:IBMBob:ApiKeyEnvironmentVariable", configured));
+
+        var (_, tape) = AgentOptionsFactory.Build(config, new AgentOverrides(Agent: "Kilo"));
+
+        Assert.Equal([expected], tape.Tools.HiddenEnvironmentVariables);
+    }
+
+    [Fact]
+    public void KilosKeyVariable_AndEveryResolvedKey_AreHiddenFromTheShell_WhateverTheProvider()
+    {
+        var config = Config(
+            ("RedStar:Agents:Kilo:ApiKeyEnvironmentVariable", "MY_KILO_PAT"),
+            ("RedStar:Agents:OpenRouter:ApiKey", "openrouter-config-key"));
+        Func<string, string?> lookup = name => name switch
+        {
+            "MY_KILO_PAT" => "kilo-pat-value",
+            "IBM_BOB_API_KEY" => "bob-env-value",
+            _ => null,
+        };
+
+        var (_, tape) = AgentOptionsFactory.Build(config, new AgentOverrides(Agent: "GoogleAI"), lookup);
+
+        Assert.Equal(["IBM_BOB_API_KEY", "MY_KILO_PAT"], tape.Tools.HiddenEnvironmentVariables);
+        Assert.Equal(["openrouter-config-key", "kilo-pat-value", "bob-env-value"], tape.Tools.HiddenEnvironmentValues);
     }
 
     [Fact]
@@ -98,6 +132,7 @@ public sealed class AgentOptionsFactoryTests
 
     [Theory]
     [InlineData("Kilo", AgentNames.Kilo)]
+    [InlineData("IBMBob", AgentNames.IBMBob)]
     [InlineData("lmstudio", AgentNames.LMStudio)]
     [InlineData(" OpenRouter ", AgentNames.OpenRouter)]
     public void DefaultProviderKey_PicksTheProvider_WhenNoFlagIsPassed(string configured, string expected)

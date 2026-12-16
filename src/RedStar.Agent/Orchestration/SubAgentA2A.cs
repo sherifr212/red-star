@@ -137,48 +137,49 @@ internal readonly record struct SubAgentUpdate(
         var text = update.Text ?? "";
         return update.RawRepresentation switch
         {
-            TaskStatusUpdateEvent e => FromState(e.Status.State, StatusText(e.Status) ?? text, update) with { Activity = ReadActivity(e.Metadata) },
+            // All three keys (status, truncated, event) are read from the raw event's Metadata dictionary so that
+            // an MAF change to AdditionalProperties mapping breaks all three in the same way and the fix is in
+            // one place. Previously ReadActivity used e.Metadata while ReadString/ReadBool used
+            // update.AdditionalProperties -- an asymmetry that made upgrade-time debugging harder.
+            TaskStatusUpdateEvent e => FromState(e.Status.State, StatusText(e.Status) ?? text, e.Metadata) with { Activity = ReadActivity(e.Metadata) },
             TaskArtifactUpdateEvent => new(SubAgentUpdateKind.Content, text),
             Message => new(SubAgentUpdateKind.Final, text),
-            AgentTask t => FromState(t.Status.State, t.Status.State == TaskState.Completed ? text : StatusText(t.Status) ?? text, update),
+            AgentTask t => FromState(t.Status.State, t.Status.State == TaskState.Completed ? text : StatusText(t.Status) ?? text, t.Metadata),
             _ => new(SubAgentUpdateKind.Content, text),
         };
     }
 
-    private static SubAgentUpdate FromState(TaskState state, string text, AgentResponseUpdate update) => state switch
+    private static SubAgentUpdate FromState(TaskState state, string text, Dictionary<string, JsonElement>? metadata) => state switch
     {
         TaskState.Submitted or TaskState.Working or TaskState.Unspecified => new(SubAgentUpdateKind.Progress, text),
         TaskState.Completed => new(
-            SubAgentUpdateKind.Final, text, SubAgentStatuses.Normalize(ReadString(update, SubAgentA2A.StatusKey)), ReadBool(update, SubAgentA2A.TruncatedKey)),
+            SubAgentUpdateKind.Final, text, SubAgentStatuses.Normalize(ReadString(metadata, SubAgentA2A.StatusKey)), ReadBool(metadata, SubAgentA2A.TruncatedKey)),
         TaskState.InputRequired or TaskState.AuthRequired => new(
             SubAgentUpdateKind.Final, text.Length > 0 ? text : $"The agent needs more input ({state}).", SubAgentStatuses.InputRequired),
         _ => new(SubAgentUpdateKind.Final, text.Length > 0 ? text : $"The agent ended its task as {state}.", SubAgentStatuses.Error),
     };
 
     /// <summary>The activity a RedStar worker attached to a status update (<see cref="SubAgentA2A.EventKey"/>), if any.</summary>
-    /// <remarks>Read from the raw event, like the status text: it doesn't depend on how MAF maps metadata.</remarks>
     private static SubAgentActivity? ReadActivity(Dictionary<string, JsonElement>? metadata) =>
         metadata?.TryGetValue(SubAgentA2A.EventKey, out var value) == true ? SubAgentActivity.FromElement(value) : null;
 
     private static string? StatusText(A2A.TaskStatus status) =>
         status.Message?.Parts is { Count: > 0 } parts ? string.Concat(parts.Select(p => p.Text)) : null;
 
-    private static string? ReadString(AgentResponseUpdate update, string key) =>
-        update.AdditionalProperties?.TryGetValue(key, out var value) == true
+    private static string? ReadString(Dictionary<string, JsonElement>? metadata, string key) =>
+        metadata?.TryGetValue(key, out var value) == true
             ? value switch
             {
                 JsonElement { ValueKind: JsonValueKind.String } e => e.GetString(),
-                string s => s,
                 _ => null,
             }
             : null;
 
-    private static bool ReadBool(AgentResponseUpdate update, string key) =>
-        update.AdditionalProperties?.TryGetValue(key, out var value) == true
+    private static bool ReadBool(Dictionary<string, JsonElement>? metadata, string key) =>
+        metadata?.TryGetValue(key, out var value) == true
         && value switch
         {
             JsonElement { ValueKind: JsonValueKind.True } => true,
-            bool b => b,
             _ => false,
         };
 }

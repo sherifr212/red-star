@@ -7,6 +7,7 @@ using RedStar.Agent.Infrastructure;
 using RedStar.Agent.Orchestration;
 using RedStar.Agent.Runtime;
 using RedStar.Base.Agents.GoogleAI;
+using RedStar.Base.Agents.IBMBob;
 using RedStar.Base.Agents.Kilo;
 using RedStar.Base.Agents.LMStudio;
 using RedStar.Base.Agents.OpenRouter;
@@ -44,11 +45,12 @@ if (Console.IsErrorRedirected)
 var services = new ServiceCollection();
 
 // Same typed-client pipeline as redstar: LM Studio may run without auth (ConditionalAuthHandler strips the
-// placeholder credential), and so may Kilo for its free models; Gemini and OpenRouter always send a real key.
+// placeholder credential), and so may Kilo for its free models; Gemini, OpenRouter and IBM Bob always send a real key.
 services.AddHttpClient<GoogleAIHttpClient>();
 services.AddHttpClient<LMStudioHttpClient>().AddHttpMessageHandler(() => new ConditionalAuthHandler());
 services.AddHttpClient<OpenRouterHttpClient>();
 services.AddHttpClient<KiloHttpClient>().AddHttpMessageHandler(() => new ConditionalAuthHandler());
+services.AddHttpClient<IBMBobHttpClient>();
 services.AddSingleton<ProviderAgentBuilder>();
 services.AddTransient<AgentCommand>();
 services.AddTransient<WorkerCommand>();

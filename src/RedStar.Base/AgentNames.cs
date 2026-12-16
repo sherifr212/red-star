@@ -15,4 +15,5 @@ public static class AgentNames
     public const string GoogleAI = "GoogleAI";
     public const string OpenRouter = "OpenRouter";
     public const string Kilo = "Kilo";
+    public const string IBMBob = "IBMBob";
 }

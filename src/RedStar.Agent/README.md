@@ -8,7 +8,7 @@ directory you start it in, with a small set of [workspace tools](#workspace-tool
 run its own [web page](#a-web-page-per-run).
 
 - Runs on **Google AI (Gemini)** by default, or on the provider set in `TapeAgent:DefaultProvider`.
-- `--agent LMStudio`, `--agent OpenRouter` or `--agent Kilo` switches providers for one run. Future providers will be chosen the same way.
+- `--agent LMStudio`, `--agent OpenRouter`, `--agent Kilo` or `--agent IBMBob` switches providers for one run. Future providers will be chosen the same way.
 - The command line takes only the provider (`--agent`) and its model (`-m`/`--model`), plus `-p` for a one-shot prompt. Every other setting comes from configuration.
 
 ## The model, as implemented
@@ -138,7 +138,11 @@ workspace tools reach nothing outside it, and every sub-agent, Claude Code inclu
 - **No approvals yet.** Tools run without asking (a bypass mode); per-tool approvals and policies are planned. Run
   the agent only in a directory you are happy for it to change, and note that `shell_run` runs real commands:
   confinement covers the file tools' paths, while a shell command can reach whatever your account can. The
-  command's environment has no RedStar settings (`RedStar__*`, `REDSTAR_*`), so it never sees your keys.
+  command's environment has no RedStar settings (`RedStar__*`, `REDSTAR_*`), no provider key variable
+  (`IBM_BOB_API_KEY`, and whatever `RedStar:Agents:IBMBob:ApiKeyEnvironmentVariable` or
+  `RedStar:Agents:Kilo:ApiKeyEnvironmentVariable` names), and no other variable whose value is one of the provider
+  keys this run uses, whatever its name. So it never sees the keys RedStar knows about; a key RedStar isn't
+  configured with is not detected.
 - Claude Code reads and writes through its own tools, read-only by default; its `WorkingDirectory` must be inside
   the workspace.
 
@@ -166,10 +170,16 @@ dotnet run --project RedStar.Agent -- --agent LMStudio -m qwen3-8b            # 
 dotnet run --project RedStar.Agent -- --agent OpenRouter -m openai/gpt-4o-mini # OpenRouter
 dotnet run --project RedStar.Agent -- --agent Kilo -p "hello"                 # Kilo gateway (kilo-auto/free, no key needed)
 dotnet run --project RedStar.Agent -- ui --agent Kilo                         # the same, with its own web page
+dotnet run --project RedStar.Agent -- --agent IBMBob -p "hello"               # IBM Bob (key from IBM_BOB_API_KEY)
 ```
 
 Kilo takes either an API key or a personal access token in `RedStar:Agents:Kilo:ApiKey` (both are sent as a
-bearer token).
+bearer token). To keep it out of config files, leave `ApiKey` empty and name the environment variable that holds
+it in `RedStar:Agents:Kilo:ApiKeyEnvironmentVariable` (for example `KILO_PAT_KEY`); `worker` sub-agents inherit it.
+
+IBM Bob needs an API key. Leave `RedStar:Agents:IBMBob:ApiKey` empty and set the `IBM_BOB_API_KEY` environment
+variable: it is read when the agent is built, and `worker` sub-agents inherit it. The default model is the
+`premium` alias.
 
 Solution: `src/RedStar.Agent.slnx` holds only the agent, `RedStar.Base` and the agent tests (`dotnet build`/`dotnet test` it from `src/`); `src/RedStar.slnx` still holds everything.
 
@@ -180,8 +190,8 @@ Ctrl+C stops the running turn. Whatever was produced before the stop stays on th
 
 Config is layered `appsettings.json` → `appsettings.local.json` → environment variables. The command line adds only `--agent` and `--model`.
 
-- **Providers.** `RedStar:Agents:GoogleAI:*`, `RedStar:Agents:LMStudio:*`, `RedStar:Agents:OpenRouter:*` and `RedStar:Agents:Kilo:*` are the same sections and keys `redstar` reads. Endpoints, API keys, thinking effort, sampling and hosted tools are all set there.
-- **Provider choice.** `--agent` wins; without it, `TapeAgent:DefaultProvider` (`GoogleAI`, `LMStudio`, `OpenRouter` or `Kilo`) picks the provider; when that is empty too, GoogleAI. An unsupported value in either place is an error, not a silent fallback. `RedStar:Agent` (the CLI's key) is ignored. `--model` overrides the chosen provider's `DefaultModel`.
+- **Providers.** `RedStar:Agents:GoogleAI:*`, `RedStar:Agents:LMStudio:*`, `RedStar:Agents:OpenRouter:*`, `RedStar:Agents:Kilo:*` and `RedStar:Agents:IBMBob:*` are the same sections and keys `redstar` reads. Endpoints, API keys, thinking effort, sampling and hosted tools are all set there.
+- **Provider choice.** `--agent` wins; without it, `TapeAgent:DefaultProvider` (`GoogleAI`, `LMStudio`, `OpenRouter`, `Kilo` or `IBMBob`) picks the provider; when that is empty too, GoogleAI. An unsupported value in either place is an error, not a silent fallback. `RedStar:Agent` (the CLI's key) is ignored. `--model` overrides the chosen provider's `DefaultModel`.
 - **Tape.** The `TapeAgent:*` section holds `DefaultProvider`, `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery`, `SystemPrompt`, `ShowReasoning`, `Ephemeral`, and the orchestration keys `Orchestrate`, `MaxSubAgents`, `SubAgentReplyMaxChars`, `SubAgentIdleTimeoutSeconds`, `RemoteAgents` (external A2A agents: `Name`, `Url`, `Description`, `ApiKey`, `AllowedHosts`) and `ClaudeCode` (the built-in Claude Code sub-agent), the workspace tools' `Tools` (`Available`, `Shell`, `ShellTimeoutSeconds`, `MaxOutputChars`), and the run page's `Ui` (`Port`, `OpenBrowser`).
 
 [`appsettings.local.sample.json`](appsettings.local.sample.json) is a commented reference copy of every setting: copy it to `appsettings.local.json` and fill in your values. `appsettings.local.json` is git-ignored (every `*.local.json` is, in `src/` and `build/`), so your keys stay on your machine. API keys can also come from the `RedStar__Agents__<Provider>__ApiKey` environment variables.

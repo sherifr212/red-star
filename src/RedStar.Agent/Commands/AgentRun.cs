@@ -18,6 +18,7 @@ namespace RedStar.Agent.Commands;
 internal sealed class AgentRun : IAsyncDisposable
 {
     private readonly RemoteAgentConnector? _remoteAgents;
+    private readonly ClaudeCodeAgentConnector? _claudeCodeForDispose;
 
     private AgentRun(
         RedStar.Base.RedStarOptions options, TapeAgentOptions tapeOptions, ITapeStore store, TapeSession session, ProviderAgent provider,
@@ -36,6 +37,7 @@ internal sealed class AgentRun : IAsyncDisposable
         Runner = runner;
         ClaudeCode = claudeCode;
         _remoteAgents = remoteAgents;
+        _claudeCodeForDispose = claudeCode; // keep a typed ref so IDisposable is called if ClaudeCodeAgentConnector ever grows resources
     }
 
     public RedStar.Base.RedStarOptions Options { get; }
@@ -110,10 +112,14 @@ internal sealed class AgentRun : IAsyncDisposable
             err.MarkupLine(
                 $"[grey]redstar-agent reads provider settings from configuration only: RedStar:Agents:{Markup.Escape(options.Agent)}:* " +
                 $"in appsettings.local.json, or RedStar__Agents__{Markup.Escape(options.Agent)}__* environment variables.[/]");
-            var keyVariable =
-                string.Equals(options.Agent, AgentNames.IBMBob, StringComparison.OrdinalIgnoreCase) ? options.Agents.IBMBob.ApiKeyEnvironmentVariable
-                : string.Equals(options.Agent, AgentNames.Kilo, StringComparison.OrdinalIgnoreCase) ? options.Agents.Kilo.ApiKeyEnvironmentVariable
-                : null;
+            // Build from the canonical per-provider properties so we don't need a hand-rolled switch that
+            // has to be updated whenever a new provider gains a key variable.
+            var providerKeyVars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                [AgentNames.Kilo] = options.Agents.Kilo.ApiKeyEnvironmentVariable,
+                [AgentNames.IBMBob] = options.Agents.IBMBob.ApiKeyEnvironmentVariable,
+            };
+            providerKeyVars.TryGetValue(options.Agent, out var keyVariable);
             if (!string.IsNullOrWhiteSpace(keyVariable))
             {
                 // Names the variable only; its value is never printed.
@@ -218,5 +224,8 @@ internal sealed class AgentRun : IAsyncDisposable
         }
 
         _remoteAgents?.Dispose();
+        // ClaudeCodeAgentConnector currently holds only in-memory data, but implementing IDisposable here
+        // ensures that any future resource additions (HTTP clients, background tasks) are cleaned up.
+        (_claudeCodeForDispose as IDisposable)?.Dispose();
     }
 }

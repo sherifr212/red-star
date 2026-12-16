@@ -208,6 +208,11 @@ internal sealed class SubAgentWorker : IAgentHandler
         private readonly CancellationTokenSource _stopHeartbeat = new();
         private readonly Task _pump;
         private readonly Task _heartbeat;
+        /// <summary>
+        /// Any exception the pump encountered that is not a normal shutdown: captured so <see cref="DrainAsync"/>
+        /// can expose it to the caller, distinguishing a cancelled orchestrator connection from a clean finish.
+        /// </summary>
+        private Exception? _pumpFault;
 
         public ProgressObserver(TaskUpdater updater, string contextId, string taskId, TimeSpan heartbeatInterval)
         {
@@ -228,8 +233,14 @@ internal sealed class SubAgentWorker : IAgentHandler
                         }
                     }
                 }
-                catch (Exception ex) when (ex is InvalidOperationException or ChannelClosedException or OperationCanceledException)
+                catch (OperationCanceledException ex)
                 {
+                    // The orchestrator disconnected mid-turn. Record so DrainAsync can surface it.
+                    Volatile.Write(ref _pumpFault, ex);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or ChannelClosedException)
+                {
+                    // Channel closed or updater rejected — normal shutdown; not an error.
                 }
             });
             _heartbeat = Task.Run(async () =>
@@ -271,6 +282,12 @@ internal sealed class SubAgentWorker : IAgentHandler
         public void OnCompacted(TapeEntry anchor, int tokensBefore) =>
             Send($"compacted ~{tokensBefore} tokens", new SubAgentActivity(SubAgentActivityTypes.Compacted, $"compacted ~{tokensBefore} tokens"));
 
+        /// <summary>
+        /// Waits for all pending progress updates to be sent, then stops. If the pump faulted with an
+        /// <see cref="OperationCanceledException"/> (the orchestrator disconnected), that exception is
+        /// re-thrown here so the caller's turn ends with the right exception type rather than silently
+        /// succeeding while the connection is gone.
+        /// </summary>
         public async Task DrainAsync()
         {
             await _stopHeartbeat.CancelAsync().ConfigureAwait(false);
@@ -278,6 +295,11 @@ internal sealed class SubAgentWorker : IAgentHandler
             _stopHeartbeat.Dispose();
             _updates.Writer.TryComplete();
             await _pump.ConfigureAwait(false);
+            // Re-throw after the pump finishes, so notes go out before the exception propagates.
+            if (Volatile.Read(ref _pumpFault) is { } fault)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fault).Throw();
+            }
         }
 
         private void Send(string note, SubAgentActivity activity) => _updates.Writer.TryWrite((note, activity));

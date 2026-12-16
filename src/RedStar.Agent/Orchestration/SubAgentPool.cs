@@ -168,6 +168,13 @@ internal sealed class SubAgentPool : IAsyncDisposable
 
         var started = new List<(Handle Handle, SubAgentBrief Brief)>(briefs.Count);
         List<Handle> evicted;
+
+        // Snapshot the tape store outside the lock: ListTapes() may do file I/O on JsonlTapeStore, and I/O inside
+        // a lock starves every other pool operation (EndTurn, Fail, CloseAsync) that also needs it. The snapshot
+        // may be momentarily stale, but AllocateTape also checks _allocatedTapes (registered under the lock), so
+        // the worst case is skipping a tape number that another concurrent stage happened to free; that is safe.
+        var existingTapes = _store.ListTapes().ToHashSet(StringComparer.Ordinal);
+
         lock (_lock)
         {
             var working = _handles.Count(h => h.State == SubAgentStates.Working);
@@ -184,7 +191,7 @@ internal sealed class SubAgentPool : IAsyncDisposable
             var reserved = new List<(string Tape, int Number)>(briefs.Count);
             foreach (var brief in briefs)
             {
-                reserved.Add(AllocateTape(reserved, isLocal: FindRemote(brief.Agent) is null));
+                reserved.Add(AllocateTape(reserved, existingTapes, isLocal: FindRemote(brief.Agent) is null));
             }
 
             var live = _handles.Count(h => h.IsLive);
@@ -220,9 +227,15 @@ internal sealed class SubAgentPool : IAsyncDisposable
             await ShutdownAsync(handle, "to make room").ConfigureAwait(false);
         }
 
-        var replies = await Task.WhenAll(started.Select(s => ObservedAsync(
-                s.Handle, s.Brief.Render(_options.ReplyMaxChars), s.Brief.Objective, parentCallId,
-                turn => StartAndRunAsync(s.Handle, s.Brief, turn, cancellationToken))))
+        // Render once per brief here, then pass the same string to both the observer and StartAndRunAsync.
+        // Rendering twice (here and inside StartAndRunAsync) would cause the log message and the actual message
+        // sent to the sub-agent to differ if Render ever behaves non-deterministically.
+        var replies = await Task.WhenAll(started.Select(s =>
+            {
+                var rendered = s.Brief.Render(_options.ReplyMaxChars);
+                return ObservedAsync(s.Handle, rendered, s.Brief.Objective, parentCallId,
+                    turn => StartAndRunAsync(s.Handle, rendered, turn, cancellationToken));
+            }))
             .ConfigureAwait(false);
         return new SubAgentStageResult(replies, [.. evicted.Select(h => h.Id)]);
     }
@@ -357,7 +370,7 @@ internal sealed class SubAgentPool : IAsyncDisposable
         }
     }
 
-    private async Task<SubAgentReply> StartAndRunAsync(Handle handle, SubAgentBrief brief, SubAgentTurn turn, CancellationToken cancellationToken)
+    private async Task<SubAgentReply> StartAndRunAsync(Handle handle, string renderedBrief, SubAgentTurn turn, CancellationToken cancellationToken)
     {
         using var connect = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         connect.CancelAfter(_options.EffectiveConnectTimeout);
@@ -401,7 +414,7 @@ internal sealed class SubAgentPool : IAsyncDisposable
         _log(handle.Remote.Length == 0
             ? $"{handle.Id} '{handle.Name}' started{(handle.Connection.ProcessId is { } pid ? $" (pid {pid})" : "")} · {handle.Provider} {handle.Model} · tape {handle.Tape}"
             : $"{handle.Id} '{handle.Name}' connected · external agent {handle.Remote}{(handle.Model.Length > 0 ? " " + handle.Model : "")}");
-        return await RunTurnAsync(handle, brief.Render(_options.ReplyMaxChars), turn, cancellationToken).ConfigureAwait(false);
+        return await RunTurnAsync(handle, renderedBrief, turn, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<SubAgentReply> RunTurnAsync(Handle handle, string message, SubAgentTurn turn, CancellationToken cancellationToken)
@@ -697,17 +710,18 @@ internal sealed class SubAgentPool : IAsyncDisposable
     /// Nothing is recorded: the caller adds the tape to <see cref="_allocatedTapes"/> once the whole stage is accepted.
     /// </summary>
     /// <param name="reserved">Tapes already picked for earlier items of the same stage.</param>
+    /// <param name="existingTapes">Pre-snapshotted tape names from the store (taken outside the lock to avoid I/O under it).</param>
     /// <param name="isLocal">Whether a worker will record to the tape. Only then must the name be a valid tape name;
     /// an external agent takes just the id, so a long parent name never blocks it.</param>
-    private (string Tape, int Number) AllocateTape(IReadOnlyCollection<(string Tape, int Number)> reserved, bool isLocal)
+    private (string Tape, int Number) AllocateTape(
+        IReadOnlyCollection<(string Tape, int Number)> reserved, HashSet<string> existingTapes, bool isLocal)
     {
         var parent = _parentTapeName();
-        var existing = _store.ListTapes().ToHashSet(StringComparer.Ordinal);
         var usedIds = _handles.Select(h => h.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         for (var n = 1; ; n++)
         {
             var name = parent + SubTapeSeparator + n.ToString(CultureInfo.InvariantCulture);
-            if (!existing.Contains(name)
+            if (!existingTapes.Contains(name)
                 && !usedIds.Contains("sa" + n.ToString(CultureInfo.InvariantCulture))
                 && !_allocatedTapes.Contains(name)
                 && !reserved.Any(r => r.Number == n))

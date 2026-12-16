@@ -108,14 +108,24 @@ internal sealed class SubAgentHost : IAsyncDisposable
         app.MapWellKnownAgentCard(agentCard);
         app.MapA2A(server, "/");
         await app.StartAsync(cancellationToken).ConfigureAwait(false);
-
-        var address = app.Services.GetService(typeof(Microsoft.AspNetCore.Hosting.Server.IServer)) is Microsoft.AspNetCore.Hosting.Server.IServer s
-            && s.Features.Get<IServerAddressesFeature>()?.Addresses.FirstOrDefault() is { } bound
-                ? bound
-                : "http://localhost"; // the in-memory test server has no socket address
-        var endpoint = new Uri(address.TrimEnd('/') + "/");
-        agentCard.SupportedInterfaces = [new AgentInterface { Url = endpoint.ToString(), ProtocolBinding = ProtocolBindingNames.JsonRpc, ProtocolVersion = "1.0" }];
-        return new SubAgentHost(app, server, endpoint);
+        try
+        {
+            var address = app.Services.GetService(typeof(Microsoft.AspNetCore.Hosting.Server.IServer)) is Microsoft.AspNetCore.Hosting.Server.IServer s
+                && s.Features.Get<IServerAddressesFeature>()?.Addresses.FirstOrDefault() is { } bound
+                    ? bound
+                    : "http://localhost"; // the in-memory test server has no socket address
+            var endpoint = new Uri(address.TrimEnd('/') + "/");
+            agentCard.SupportedInterfaces = [new AgentInterface { Url = endpoint.ToString(), ProtocolBinding = ProtocolBindingNames.JsonRpc, ProtocolVersion = "1.0" }];
+            return new SubAgentHost(app, server, endpoint);
+        }
+        catch
+        {
+            // The app started but post-start setup failed; stop and dispose it before propagating.
+            try { using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(2)); await app.StopAsync(stop.Token).ConfigureAwait(false); } catch { }
+            await server.DisposeAsync().ConfigureAwait(false);
+            await app.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     public async ValueTask DisposeAsync()

@@ -263,29 +263,32 @@ public sealed class SubAgentWorkerTests
     [Fact]
     public void Classify_ReadsTaskEvents_AndTreatsAPlainMessageAsTheWholeReply()
     {
-        static AgentResponseUpdate Update(object raw, string text = "", Dictionary<string, JsonElement>? meta = null)
+        // Metadata is read from the raw event's Metadata dict (not from update.AdditionalProperties):
+        // that way an MAF change to AdditionalProperties mapping breaks status, truncated and event all at once,
+        // making the upgrade-time failure obvious and the fix in one place (M-5 fix).
+        static AgentResponseUpdate Update(object raw, string text = "")
         {
-            var update = new AgentResponseUpdate { RawRepresentation = raw, Contents = text.Length > 0 ? [new TextContent(text)] : [] };
-            if (meta is not null)
-            {
-                update.AdditionalProperties = [];
-                foreach (var (key, value) in meta)
-                {
-                    update.AdditionalProperties[key] = value;
-                }
-            }
-
-            return update;
+            return new AgentResponseUpdate { RawRepresentation = raw, Contents = text.Length > 0 ? [new TextContent(text)] : [] };
         }
 
-        static TaskStatusUpdateEvent Status(TaskState state) => new() { TaskId = "t", ContextId = "c", Status = new A2A.TaskStatus { State = state } };
+        static TaskStatusUpdateEvent Status(TaskState state, Dictionary<string, JsonElement>? metadata = null)
+        {
+            var e = new TaskStatusUpdateEvent { TaskId = "t", ContextId = "c", Status = new A2A.TaskStatus { State = state } };
+            if (metadata is not null)
+            {
+                e.Metadata = metadata;
+            }
+
+            return e;
+        }
 
         Assert.Equal(SubAgentUpdateKind.Progress, SubAgentUpdate.Classify(Update(Status(TaskState.Working), "step 2")).Kind);
         Assert.Equal(
             SubAgentUpdateKind.Content,
             SubAgentUpdate.Classify(Update(new TaskArtifactUpdateEvent { TaskId = "t", ContextId = "c", Artifact = new Artifact() }, "x")).Kind);
 
-        var done = SubAgentUpdate.Classify(Update(Status(TaskState.Completed), meta: SubAgentA2A.FinalMetadata(SubAgentStatuses.StepLimit, truncated: true)));
+        // Metadata travels on the raw event, not on AdditionalProperties (M-5: uniform source for all three keys).
+        var done = SubAgentUpdate.Classify(Update(Status(TaskState.Completed, SubAgentA2A.FinalMetadata(SubAgentStatuses.StepLimit, truncated: true))));
         Assert.Equal((SubAgentUpdateKind.Final, SubAgentStatuses.StepLimit, true), (done.Kind, done.Status, done.Truncated));
 
         var plain = SubAgentUpdate.Classify(Update(Status(TaskState.Completed)));

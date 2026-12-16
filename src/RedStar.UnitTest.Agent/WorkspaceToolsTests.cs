@@ -224,6 +224,97 @@ public sealed class WorkspaceToolsTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("IBM_BOB_API_KEY", false)]                    // Bob's default: hidden even with no options
+    [InlineData("REDSTAR_TEST_CUSTOM_BOB_KEY_VAR", true)]     // a renamed one: hidden once the options name it
+    public async Task Shell_DoesNotSeeIBMBobsKeyVariable(string variable, bool named)
+    {
+        // The value is a fake set only in this test process; the real machine-level variable is never read.
+        var original = Environment.GetEnvironmentVariable(variable);
+        Environment.SetEnvironmentVariable(variable, "bob-should-not-leak");
+        try
+        {
+            var options = new WorkspaceToolOptions { ShellTimeoutSeconds = 30 };
+            if (named)
+            {
+                options.HiddenEnvironmentVariables.Add(variable);
+            }
+
+            var command = OperatingSystem.IsWindows() ? $"echo \"[$env:{variable}]\"" : $"echo \"[${variable}]\"";
+            var tools = new WorkspaceTools(new Workspace(_root), [WorkspaceTools.Shell], options);
+            var outcome = await Call(
+                new TapeTools(new TapeSession(new InMemoryTapeStore(), "s"), allowCrossSession: false, workspace: tools),
+                WorkspaceTools.Shell, new() { ["command"] = command });
+
+            Assert.False(outcome.IsError);
+            Assert.DoesNotContain("bob-should-not-leak", outcome.Output);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, original);
+        }
+    }
+
+    /// <summary>
+    /// A provider key can sit in a variable of any name: the user's KILO_PAT_KEY was copied into
+    /// RedStar__Agents__Kilo__ApiKey, and only the RedStar__ copy was stripped, so shell_run could still print the
+    /// key. Any variable holding a resolved key value is now removed; short values never match.
+    /// </summary>
+    [Fact]
+    public void ShellStartInfo_RemovesAnyVariableHoldingAHiddenKeyValue_WhateverItsName()
+    {
+        const string keyHolder = "ZZ_TEST_X_PAT_HOLDER"; // not REDSTAR_*: those are stripped by name anyway
+        const string shortHolder = "ZZ_TEST_SHORT_VALUE";
+        const string unrelated = "ZZ_TEST_UNRELATED";
+        var originals = new[] { keyHolder, shortHolder, unrelated }.ToDictionary(n => n, Environment.GetEnvironmentVariable);
+        Environment.SetEnvironmentVariable(keyHolder, " kilo-pat-should-not-leak ");
+        Environment.SetEnvironmentVariable(shortHolder, "true");
+        Environment.SetEnvironmentVariable(unrelated, "keep-me-please");
+        try
+        {
+            var startInfo = WorkspaceTools.ShellStartInfo(
+                "", "echo hi", _root, hiddenVariables: null, hiddenValues: ["kilo-pat-should-not-leak", "true"]);
+
+            Assert.False(startInfo.Environment.ContainsKey(keyHolder));
+            Assert.Equal("true", startInfo.Environment[shortHolder]);
+            Assert.Equal("keep-me-please", startInfo.Environment[unrelated]);
+        }
+        finally
+        {
+            foreach (var (name, value) in originals)
+            {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Shell_DoesNotSeeAKeyCopiedFromAnotherVariable()
+    {
+        // The value is a fake set only in this test process; no real key variable is read.
+        const string variable = "ZZ_TEST_KILO_PAT_KEY";
+        var original = Environment.GetEnvironmentVariable(variable);
+        Environment.SetEnvironmentVariable(variable, "kilo-pat-should-not-leak");
+        try
+        {
+            var options = new WorkspaceToolOptions { ShellTimeoutSeconds = 30 };
+            options.HiddenEnvironmentValues.Add("kilo-pat-should-not-leak");
+
+            var command = OperatingSystem.IsWindows() ? $"echo \"[$env:{variable}]\"" : $"echo \"[${variable}]\"";
+            var tools = new WorkspaceTools(new Workspace(_root), [WorkspaceTools.Shell], options);
+            var outcome = await Call(
+                new TapeTools(new TapeSession(new InMemoryTapeStore(), "s"), allowCrossSession: false, workspace: tools),
+                WorkspaceTools.Shell, new() { ["command"] = command });
+
+            Assert.False(outcome.IsError);
+            Assert.DoesNotContain("kilo-pat-should-not-leak", outcome.Output);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, original);
+        }
+    }
+
     private static bool TryCreateDirectoryLink(string link, string target)
     {
         try

@@ -3,7 +3,7 @@ namespace RedStar.Agent.Configuration;
 /// <summary>
 /// Tape-agent runtime settings, bound from the top-level <c>TapeAgent</c> config section
 /// (<c>TapeAgent__*</c> env vars). Provider connection settings are <em>not</em> here: they reuse
-/// the <c>RedStar:Agents:{GoogleAI,LMStudio,OpenRouter,Kilo}</c> sections exactly as <c>redstar</c> (RedStar.Cli) reads them.
+/// the <c>RedStar:Agents:{GoogleAI,LMStudio,OpenRouter,Kilo,IBMBob}</c> sections exactly as <c>redstar</c> (RedStar.Cli) reads them.
 /// </summary>
 internal sealed class TapeAgentOptions
 {
@@ -11,7 +11,7 @@ internal sealed class TapeAgentOptions
 
     /// <summary>
     /// The provider to use when <c>--agent</c> isn't passed: one of <c>GoogleAI</c>, <c>LMStudio</c>,
-    /// <c>OpenRouter</c>, <c>Kilo</c> (case-insensitive). Empty means GoogleAI. <c>--agent</c> still wins over it.
+    /// <c>OpenRouter</c>, <c>Kilo</c>, <c>IBMBob</c> (case-insensitive). Empty means GoogleAI. <c>--agent</c> still wins over it.
     /// </summary>
     public string DefaultProvider { get; set; } = "";
 
@@ -82,8 +82,10 @@ internal sealed class TapeAgentOptions
     /// <summary>
     /// Longest a working sub-agent may go without sending a progress note (one per step and tool call) or its reply
     /// before it is terminated and reported failed. An inactivity limit, not a total: a slow sub-agent that keeps
-    /// making progress is never cut off, a stuck one is. Starting or connecting to a sub-agent is bounded by the same
-    /// value, but never less than two minutes, since a worker may list models before it listens.
+    /// making progress is never cut off, a stuck one is. The connect timeout (starting a worker or reading a remote
+    /// agent's card) is derived from this value at startup by <c>AgentCommand.SubAgentOptions</c> and always includes
+    /// at least the launcher's 90-second startup window plus 30 seconds, so a worker that lists models before
+    /// it starts listening is never prematurely timed out.
     /// </summary>
     public int SubAgentIdleTimeoutSeconds { get; set; } = 300;
 

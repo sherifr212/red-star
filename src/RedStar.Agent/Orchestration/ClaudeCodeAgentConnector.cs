@@ -27,7 +27,12 @@ namespace RedStar.Agent.Orchestration;
 /// Each <c>tool_use</c> becomes a progress note (<c>→ Read</c>) and a tool-call activity. A run that ends in a Claude
 /// error (budget, permissions, a CLI failure) fails only that turn: the session can still be resumed.</para>
 /// </remarks>
-internal sealed class ClaudeCodeAgentConnector : IRemoteAgentConnector
+/// <remarks>
+/// Implements <see cref="IDisposable"/> so <see cref="AgentRun"/> can call <c>Dispose</c> for forward
+/// compatibility. Currently no disposable resources are held directly by this class; they live in each
+/// <see cref="Connection"/> and are released there.
+/// </remarks>
+internal sealed class ClaudeCodeAgentConnector : IRemoteAgentConnector, IDisposable
 {
     private readonly ClaudeCodeAgentOptions _cli;
     private readonly string _name;
@@ -66,6 +71,8 @@ internal sealed class ClaudeCodeAgentConnector : IRemoteAgentConnector
               "give it work on those files";
         Agents = [new RemoteAgentInfo(_name, description, ModelHint)];
     }
+
+    public void Dispose() { } // no owned resources today; here for forward compatibility (see remarks above)
 
     /// <summary>Whether <paramref name="tool"/> names an MCP server's tool (<c>mcp__server__tool</c>, or a whole server).</summary>
     /// <remarks>
