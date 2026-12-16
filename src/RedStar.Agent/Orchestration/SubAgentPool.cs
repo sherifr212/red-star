@@ -412,10 +412,14 @@ internal sealed class SubAgentPool : IAsyncDisposable
         idle.CancelAfter(_options.IdleTimeout);
         var content = new StringBuilder();
         SubAgentUpdate? final = null;
+        // TurnToken links the pool's idle timeout with any connection-specific kill signal (e.g. ClaudeCode's
+        // per-turn CancellationTokenSource) so that Kill() can stop an in-flight turn without requiring the
+        // pool's outer cancellation token to be fired first.
+        var turnToken = connection.TurnToken(idle.Token);
         try
         {
-            await foreach (var update in connection.Agent.RunStreamingAsync(message, handle.Session, cancellationToken: idle.Token)
-                .WithCancellation(idle.Token).ConfigureAwait(false))
+            await foreach (var update in connection.Agent.RunStreamingAsync(message, handle.Session, cancellationToken: turnToken)
+                .WithCancellation(turnToken).ConfigureAwait(false))
             {
                 idle.CancelAfter(_options.IdleTimeout); // every update restarts the inactivity clock
                 var classified = connection.Classify(update);

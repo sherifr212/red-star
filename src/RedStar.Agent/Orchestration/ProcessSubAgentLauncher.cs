@@ -40,6 +40,15 @@ internal interface ISubAgentConnection : IAsyncDisposable
     /// failed task instead of throwing).
     /// </summary>
     string? TurnFailure(Exception exception) => null;
+
+    /// <summary>
+    /// Returns a token that is cancelled when <paramref name="poolToken"/> is cancelled OR when <see cref="Kill"/>
+    /// is called. Use it as the cancellation token for <c>RunStreamingAsync</c> so that <see cref="Kill"/> can
+    /// stop an in-flight turn even when the pool's own token has not been cancelled. The default implementation
+    /// returns <paramref name="poolToken"/> unchanged (suitable for process-based connections, where
+    /// <see cref="Kill"/> sends SIGTERM/TerminateProcess directly).
+    /// </summary>
+    CancellationToken TurnToken(CancellationToken poolToken) => poolToken;
 }
 
 /// <summary>Starts local sub-agents. Production starts child processes; tests host workers in memory.</summary>

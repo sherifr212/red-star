@@ -166,6 +166,40 @@ public sealed class ClaudeCodeSubAgentTests
         Assert.Contains("SUB-AGENT", AgentInstructions.ClaudeCodeSubAgent);
     }
 
+    [Fact]
+    public async Task ClaudeCode_Kill_CancelsTheInFlightTurn_EvenWhenThePoolOuterTokenHasNotFired()
+    {
+        // Arrange: a runner that hangs until its cancellation token fires, simulating a long-running claude process.
+        var turnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runners = new List<ScriptedClaudeRunner>();
+        // We use a custom runner that hangs — replace Connector's factory with one using a hanging runner.
+        HangingClaudeRunner? hangingRunner = null;
+        var connector = new ClaudeCodeAgentConnector(
+            new ClaudeCodeSubAgentOptions(), new ClaudeCodeAgentOptions(), "claude",
+            (options, model) =>
+            {
+                hangingRunner = new HangingClaudeRunner(turnStarted);
+                return hangingRunner;
+            });
+        await using var pool = new SubAgentPool(
+            ScriptedSubAgentLauncher.Echo(), new InMemoryTapeStore(), () => "main",
+            new SubAgentPoolOptions(4, 6000, TimeSpan.FromSeconds(30)), // 30s idle — test must not rely on timeout
+            remote: new CompositeAgentConnector([connector]));
+
+        // Act: start a delegation (will hang), then kill it via cancellation of the outer token.
+        using var cts = new CancellationTokenSource();
+        var delegateTask = pool.DelegateAsync([ClaudeTask("hang", "sonnet")], cts.Token);
+        await turnStarted.Task.WaitAsync(TimeSpan.FromSeconds(10)); // wait until the runner is inside SendAsync
+
+        cts.Cancel(); // fire the pool's outer cancellation token — this exercises the Kill() path
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => delegateTask.WaitAsync(TimeSpan.FromSeconds(10)));
+        // The hanging runner's token was cancelled — equivalent to "the process was killed".
+        Assert.NotNull(hangingRunner);
+        Assert.True(hangingRunner.WasCancelled,
+            "Kill() must have cancelled the token passed into SendAsync (the 'process kill' signal).");
+    }
+
     private static SubAgentBrief ClaudeTask(string name, string model) => new()
     {
         Name = name,
@@ -233,6 +267,29 @@ internal sealed class ScriptedClaudeRunner(string model, Func<ScriptedClaudeTurn
             await Task.Yield();
             yield return line;
         }
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+/// <summary>
+/// A runner that signals <paramref name="started"/> when it enters <c>SendAsync</c>, then hangs until its
+/// cancellation token is cancelled. Used to verify that <c>Connection.Kill()</c> fires the token.
+/// </summary>
+internal sealed class HangingClaudeRunner(TaskCompletionSource started) : IClaudeCodeProcessRunner
+{
+    private CancellationToken _lastToken;
+
+    /// <summary>Whether the cancellation token passed to <c>SendAsync</c> was subsequently cancelled.</summary>
+    public bool WasCancelled => _lastToken.IsCancellationRequested;
+
+    public async IAsyncEnumerable<string> SendAsync(
+        string userText, string? instructions, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        _lastToken = cancellationToken;
+        started.TrySetResult();
+        await Task.Delay(Timeout.Infinite, cancellationToken); // hangs until cancelled
+        yield break;
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;

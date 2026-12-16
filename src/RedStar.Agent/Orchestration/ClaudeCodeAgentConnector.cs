@@ -143,15 +143,32 @@ internal sealed class ClaudeCodeAgentConnector : IRemoteAgentConnector
 
     private sealed class Connection(AIAgent agent, IClaudeCodeProcessRunner runner, ClaudeCodeAgentOptions cli) : ISubAgentConnection
     {
+        /// <summary>
+        /// Cancelled by <see cref="Kill"/> so the in-flight <c>claude</c> process receives a stop signal even
+        /// when the pool kills the connection outside the normal cancellation flow (eviction, disposal, timeout
+        /// without an already-fired outer token). The token is linked into <see cref="AIAgent.RunStreamingAsync"/>
+        /// via <see cref="KillToken"/>; <see cref="PerTurnClaudeCodeProcessRunner"/> registers it to kill the
+        /// subprocess. The source is disposed in <see cref="DisposeAsync"/> once the runner has finished.
+        /// </summary>
+        private readonly CancellationTokenSource _killSource = new();
+
         public AIAgent Agent { get; } = agent;
+
+        /// <summary>Token to pass as the cancellation token for the turn; cancelled by <see cref="Kill"/>.</summary>
+        public CancellationToken KillToken => _killSource.Token;
 
         public int? ProcessId => null; // a new claude process per turn
 
         public string Diagnostics => $"Claude Code CLI {cli.CliPath}, model {cli.DefaultModel}, in {cli.WorkingDirectory}";
 
+        /// <summary>
+        /// Signals the in-flight <c>claude</c> process to stop. <see cref="PerTurnClaudeCodeProcessRunner"/>
+        /// registers the cancellation token to kill the subprocess, so this is effective even when the pool's
+        /// outer turn token has not been cancelled (eviction, disposal, or a mid-turn pool shutdown).
+        /// </summary>
         public void Kill()
         {
-            // The turn's claude process is killed when the pool cancels the turn (the runner registers for that).
+            try { _killSource.Cancel(); } catch (ObjectDisposedException) { }
         }
 
         public SubAgentUpdate Classify(AgentResponseUpdate update)
@@ -170,12 +187,23 @@ internal sealed class ClaudeCodeAgentConnector : IRemoteAgentConnector
             };
         }
 
+        /// <summary>
+        /// Links <paramref name="poolToken"/> with <see cref="KillToken"/> so that either cancellation or a
+        /// direct <see cref="Kill"/> call stops the in-flight <c>claude</c> subprocess.
+        /// </summary>
+        public CancellationToken TurnToken(CancellationToken poolToken) =>
+            CancellationTokenSource.CreateLinkedTokenSource(poolToken, KillToken).Token;
+
         public string? TurnFailure(Exception exception) =>
             exception is ClaudeCodeProcessException failure
                 ? $"Claude Code's run failed: {FirstLine(failure.Message)}"
                 : null;
 
-        public ValueTask DisposeAsync() => runner.DisposeAsync();
+        public async ValueTask DisposeAsync()
+        {
+            await runner.DisposeAsync().ConfigureAwait(false);
+            _killSource.Dispose();
+        }
 
         private static string FirstLine(string text)
         {
