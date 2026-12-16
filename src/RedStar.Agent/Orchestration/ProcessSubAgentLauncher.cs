@@ -9,6 +9,8 @@ using A2A;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.A2A;
 
+using RedStar.Base;
+
 namespace RedStar.Agent.Orchestration;
 
 /// <summary>A connected sub-agent: the A2A client for it plus lifetime control.</summary>
@@ -79,12 +81,20 @@ internal interface ISubAgentLauncher
 /// <para>The orchestrator always starts its own executable. <paramref name="executablePath"/> and
 /// <paramref name="environment"/> exist for hosts that are not <c>redstar-agent</c> itself -- the process tests, whose
 /// process is <c>testhost</c> -- to name the RedStar executable and add settings for its children.</para>
+/// <para><b>Key scrubbing.</b> <paramref name="hiddenEnvironmentVariables"/> and <paramref name="hiddenEnvironmentValues"/>
+/// (from the orchestrator's <see cref="Configuration.WorkspaceToolOptions"/>) are used to strip provider key
+/// variables from the child's inherited environment before the child starts, so a key that lives in an ambient
+/// variable of any name (e.g. <c>KILO_PAT_KEY</c>) cannot be echoed by the child's <c>shell_run</c>. The child
+/// then rebuilds its own lists from its own config, completing the guarantee.</para>
 /// </remarks>
 /// <param name="executablePath">The RedStar executable to start (an apphost, or an app <c>.dll</c> run through the
 /// <c>dotnet</c> muxer); null for this process's own.</param>
 /// <param name="environment">Extra environment variables for every child, on top of the inherited ones; null for none.</param>
+/// <param name="hiddenEnvironmentVariables">Provider key variable names to strip from each child's environment.</param>
+/// <param name="hiddenEnvironmentValues">Provider key values: any variable whose value matches one is also stripped.</param>
 internal sealed class ProcessSubAgentLauncher(
-    string? executablePath = null, IReadOnlyDictionary<string, string?>? environment = null) : ISubAgentLauncher
+    string? executablePath = null, IReadOnlyDictionary<string, string?>? environment = null,
+    IReadOnlyList<string>? hiddenEnvironmentVariables = null, IReadOnlyList<string>? hiddenEnvironmentValues = null) : ISubAgentLauncher
 {
     public const string WorkerCommandName = "worker";
 
@@ -101,12 +111,19 @@ internal sealed class ProcessSubAgentLauncher(
     {
         var (processPath, entryAssemblyPath) = ResolveExecutable(executablePath);
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var startInfo = BuildStartInfo(processPath, entryAssemblyPath, provider, model, tapeName, token);
+        var startInfo = BuildStartInfo(processPath, entryAssemblyPath, provider, model,
+            hiddenEnvironmentVariables, hiddenEnvironmentValues);
+
+        // Apply caller-supplied extra variables (test overrides, provider environment) first; the fixed values below
+        // are non-overridable and must be written last. The original mistake was writing TapeAgent__Session and the
+        // token inside BuildStartInfo too: BuildStartInfo is a pure setup helper with no knowledge of a specific
+        // launch; the non-overridable values belong here, once, after the override loop.
         foreach (var (name, value) in environment ?? new Dictionary<string, string?>())
         {
             startInfo.Environment[name] = value;
         }
 
+        // These three are written here and only here: after the override loop so no caller can replace them.
         startInfo.Environment["TapeAgent__Session"] = tapeName; // never overridable: one tape per child
         startInfo.Environment[SubAgentA2A.TokenEnvironmentVariable] = token;
         startInfo.Environment[SubAgentA2A.ToolsEnvironmentVariable] = string.Join(",", tools); // never inherited: only what this spawn grants
@@ -157,8 +174,22 @@ internal sealed class ProcessSubAgentLauncher(
         return (muxer, executablePath);
     }
 
+    /// <remarks>
+    /// Sets up the process, its arguments and its inherited environment. The fixed per-launch values
+    /// (<c>TapeAgent__Session</c>, <c>REDSTAR_SUBAGENT_TOKEN</c>, <c>REDSTAR_SUBAGENT_TOOLS</c>) are intentionally
+    /// NOT written here; they are written in <see cref="LaunchAsync"/> after the caller's override loop, so they
+    /// are always non-overridable and never duplicated. If you add a new per-launch variable, add it there too.
+    ///
+    /// <para>Key scrubbing: any variable whose name is in <paramref name="hiddenVariables"/> or whose trimmed value
+    /// is in <paramref name="hiddenValues"/> (and is at least <see cref="Tools.WorkspaceTools.MinHiddenValueLength"/>
+    /// characters) is removed from the child's environment. This closes the gap where a key in an ambient variable
+    /// of any name (e.g. <c>KILO_PAT_KEY</c>) survives into the child and can be echoed by its <c>shell_run</c>;
+    /// the child's own <see cref="Configuration.AgentOptionsFactory.Build"/> then completes the guarantee by
+    /// re-resolving its own provider keys.</para>
+    /// </remarks>
     internal static ProcessStartInfo BuildStartInfo(
-        string processPath, string? entryAssemblyPath, string provider, string model, string tapeName, string token)
+        string processPath, string? entryAssemblyPath, string provider, string model,
+        IReadOnlyList<string>? hiddenVariables = null, IReadOnlyList<string>? hiddenValues = null)
     {
         var startInfo = new ProcessStartInfo(processPath)
         {
@@ -193,8 +224,28 @@ internal sealed class ProcessSubAgentLauncher(
             startInfo.ArgumentList.Add(model);
         }
 
-        startInfo.Environment["TapeAgent__Session"] = tapeName;
-        startInfo.Environment[SubAgentA2A.TokenEnvironmentVariable] = token;
+        // Scrub provider keys from the inherited environment before the child starts. This prevents an ambient
+        // variable of any name that holds a key value from being echoed by the child's shell_run before the
+        // child's own AgentOptionsFactory can rebuild its own hidden-values list from config.
+        var hiddenVarSet = new HashSet<string>(hiddenVariables ?? [], StringComparer.OrdinalIgnoreCase)
+        {
+            IBMBobAgentOptions.DefaultApiKeyEnvironmentVariable,
+        };
+        var minLen = Tools.WorkspaceTools.MinHiddenValueLength;
+        var secretSet = new HashSet<string>(
+            (hiddenValues ?? []).Where(v => v is not null).Select(v => v.Trim()).Where(v => v.Length >= minLen),
+            StringComparer.Ordinal);
+        foreach (var (name, value) in startInfo.Environment.ToList())
+        {
+            if (name.StartsWith("RedStar__", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("REDSTAR_", StringComparison.OrdinalIgnoreCase)
+                || hiddenVarSet.Contains(name)
+                || (value is not null && secretSet.Contains(value.Trim())))
+            {
+                startInfo.Environment.Remove(name);
+            }
+        }
+
         return startInfo;
     }
 

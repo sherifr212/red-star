@@ -4,6 +4,7 @@ using RedStar.Agent.Runtime;
 using RedStar.Agent.Tapes;
 using RedStar.Agent.Terminal;
 using RedStar.Agent.Tools;
+using RedStar.Base;
 
 using Spectre.Console;
 
@@ -109,6 +110,18 @@ internal sealed class AgentRun : IAsyncDisposable
             err.MarkupLine(
                 $"[grey]redstar-agent reads provider settings from configuration only: RedStar:Agents:{Markup.Escape(options.Agent)}:* " +
                 $"in appsettings.local.json, or RedStar__Agents__{Markup.Escape(options.Agent)}__* environment variables.[/]");
+            var keyVariable =
+                string.Equals(options.Agent, AgentNames.IBMBob, StringComparison.OrdinalIgnoreCase) ? options.Agents.IBMBob.ApiKeyEnvironmentVariable
+                : string.Equals(options.Agent, AgentNames.Kilo, StringComparison.OrdinalIgnoreCase) ? options.Agents.Kilo.ApiKeyEnvironmentVariable
+                : null;
+            if (!string.IsNullOrWhiteSpace(keyVariable))
+            {
+                // Names the variable only; its value is never printed.
+                err.MarkupLine(
+                    $"[grey]The {Markup.Escape(options.Agent)} key may also come from the {Markup.Escape(keyVariable.Trim())} " +
+                    $"environment variable (RedStar:Agents:{Markup.Escape(options.Agent)}:ApiKeyEnvironmentVariable).[/]");
+            }
+
             return null;
         }
 
@@ -132,9 +145,15 @@ internal sealed class AgentRun : IAsyncDisposable
         }
 
         // Each task names the provider, model and tools its sub-agent gets: nothing is inherited from the orchestrator.
+        // Pass the orchestrator's hidden-key lists so each child's environment is pre-scrubbed before it starts.
+        var launcher = role == AgentRole.Orchestrator
+            ? new ProcessSubAgentLauncher(
+                hiddenEnvironmentVariables: tapeOptions.Tools.HiddenEnvironmentVariables,
+                hiddenEnvironmentValues: tapeOptions.Tools.HiddenEnvironmentValues)
+            : null;
         var pool = role == AgentRole.Orchestrator
             ? new SubAgentPool(
-                new ProcessSubAgentLauncher(),
+                launcher!,
                 store,
                 () => session.Current.Name,
                 AgentCommand.SubAgentOptions(tapeOptions) with

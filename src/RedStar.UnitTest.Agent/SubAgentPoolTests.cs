@@ -748,7 +748,7 @@ public sealed class SubAgentPoolTests
         Assert.Contains("\"agent\"", schema);
         Assert.Contains("\"provider\"", schema);
         Assert.Contains("\"model\"", schema);
-        Assert.Contains("needs 'provider' (one of GoogleAI, LMStudio, OpenRouter, Kilo) and 'model'", delegateTool.Description);
+        Assert.Contains("needs 'provider' (one of GoogleAI, LMStudio, OpenRouter, Kilo, IBMBob) and 'model'", delegateTool.Description);
         Assert.Contains("\"external_agents\"", listed.Output);
         Assert.Contains("\"providers\"", listed.Output);
     }
@@ -771,9 +771,12 @@ public sealed class SubAgentPoolTests
     [Theory]
     [InlineData(@"C:\app\RedStar.Agent.exe", false)]
     [InlineData(@"C:\Program Files\dotnet\dotnet.exe", true)]
-    public void Launcher_StartsTheWorkerCommand_OnTheTasksProviderAndModel_WithItsOwnTapeAndToken(string processPath, bool viaMuxer)
+    public void Launcher_StartsTheWorkerCommand_OnTheTasksProviderAndModel(string processPath, bool viaMuxer)
     {
-        var info = ProcessSubAgentLauncher.BuildStartInfo(processPath, @"C:\app\RedStar.Agent.dll", "Kilo", "kilo-auto/free", "main__sub__4", "t0k3n");
+        // BuildStartInfo is a pure setup helper: it sets up args and scrubs the env, but does NOT write the
+        // per-launch fixed values (TapeAgent__Session, REDSTAR_SUBAGENT_TOKEN, REDSTAR_SUBAGENT_TOOLS) -- those
+        // are written in LaunchAsync after the override loop so they are non-overridable and never duplicated.
+        var info = ProcessSubAgentLauncher.BuildStartInfo(processPath, @"C:\app\RedStar.Agent.dll", "Kilo", "kilo-auto/free");
 
         var expected = new List<string> { "worker", "--agent", "Kilo", "--model", "kilo-auto/free" };
         if (viaMuxer)
@@ -782,11 +785,35 @@ public sealed class SubAgentPoolTests
         }
 
         Assert.Equal(expected, info.ArgumentList);
-        Assert.Equal("main__sub__4", info.Environment["TapeAgent__Session"]);
-        Assert.Equal("t0k3n", info.Environment[SubAgentA2A.TokenEnvironmentVariable]);
-        Assert.DoesNotContain(info.ArgumentList, a => a.Contains("t0k3n", StringComparison.Ordinal)); // never on the command line
+        Assert.False(info.Environment.ContainsKey("TapeAgent__Session"),    // written in LaunchAsync, not here
+            "TapeAgent__Session must not be written in BuildStartInfo (see LaunchAsync)");
+        Assert.False(info.Environment.ContainsKey(SubAgentA2A.TokenEnvironmentVariable),
+            "REDSTAR_SUBAGENT_TOKEN must not be written in BuildStartInfo (see LaunchAsync)");
         Assert.True(info.RedirectStandardInput && info.RedirectStandardOutput && info.RedirectStandardError);
         Assert.False(info.UseShellExecute);
+    }
+
+    [Fact]
+    public void Launcher_BuildStartInfo_ScrubbsKeyVariablesFromChildEnvironment()
+    {
+        const string ambientVar = "ZZ_TEST_AMBIENT_KEY_FOR_CHILD";
+        var original = Environment.GetEnvironmentVariable(ambientVar);
+        Environment.SetEnvironmentVariable(ambientVar, "ambient-child-secret");
+        try
+        {
+            // The key value is in HiddenEnvironmentValues; the variable name is not in RedStar__ or REDSTAR_.
+            var info = ProcessSubAgentLauncher.BuildStartInfo(
+                Environment.ProcessPath ?? "dotnet", null, "Kilo", "kilo-auto/free",
+                hiddenVariables: null,
+                hiddenValues: ["ambient-child-secret"]);
+
+            Assert.False(info.Environment.ContainsKey(ambientVar),
+                "An ambient variable holding a hidden key value must be stripped from the child's environment.");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ambientVar, original);
+        }
     }
 
     [Theory]
