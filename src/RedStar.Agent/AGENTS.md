@@ -103,7 +103,10 @@ agent from configuration.
     `AddA2AServer`/`MapA2AJsonRpc`. MAF's bridge, as registered, returns one aggregated message, which cannot
     carry progress.
   - **Lifetime.** Stdin carries only the lifetime: closing it (pool dispose, or the orchestrator dying) stops
-    the worker. It ignores Ctrl+C, and `Console.Out` points at stderr.
+    the worker. It ignores Ctrl+C, and `Console.Out` points at stderr. `ClaudeCodeAgentConnector.Connection`
+    holds a `CancellationTokenSource` cancelled by `Kill()` and linked into the streaming call via `TurnToken()`,
+    so a direct kill (eviction, disposal) stops the in-flight `claude` subprocess without needing the pool's
+    outer cancellation token to fire first.
   - **One conversation per worker.** A worker serves exactly one A2A conversation (one tape). It rejects a
     second `contextId`, or a message while a turn runs.
 - **External agents.** `TapeAgent:RemoteAgents` lists A2A agents by `Name` and `Url`. A brief whose `agent`
@@ -184,6 +187,10 @@ agent from configuration.
   too, which matters after `,fork` changes the parent name. Every item's tape is picked and checked before the pool changes, so a
   stage refused on a tape name over the 120-char limit leaves no half-started sub-agents. An external agent takes
   only the id, so its name never has to be a valid tape name.
+- **`lock()` and async pipelines.** All `lock()` usages in this app protect in-memory collections or state with
+  no `await` inside the lock body — the correct pattern for synchronizing async continuations over shared state.
+  `SemaphoreSlim` is not needed here. The historical mistake (I/O inside a lock in `SubAgentPool.AllocateTape`)
+  was fixed by moving `_store.ListTapes()` outside the lock before it is acquired.
 - **One level deep.** `WorkerCommand` always runs `AgentRole.SubAgent` with tape tools plus the workspace tools
   it was granted at spawn, whatever `Orchestrate` says. A sub-agent never delegates further and never gets more
   tools than its grant.
@@ -205,7 +212,10 @@ dispatched through `TapeTools` like every other tool, so the runner loop is unch
   `AgentsOptions.GetResolvedApiKeys`; values under 8 characters never match). The value list exists because a key
   copied from, say, `KILO_PAT_KEY` into `RedStar__Agents__Kilo__ApiKey` was still readable through the original.
   Both lists are filled by `AgentOptionsFactory.Build` and are secrets: never log them. A command itself is not
-  sandboxed, and the docs say so.
+  sandboxed, and the docs say so. **Worker children inherit the same guarantee:** `ProcessSubAgentLauncher` passes
+  the orchestrator's hidden-variable and hidden-value lists to `BuildStartInfo`, which scrubs the child's
+  inherited environment before the child starts; the child's own factory then rebuilds its lists from config.
+  `shell_run` within a worker is therefore subject to the same two-layer scrub.
 - **Grants.** The parent gets every tool in `TapeAgent:Tools:Available` (all when empty, `AgentCommand.AvailableTools`).
   A local sub-agent gets exactly what its task grants, fixed at spawn. Claude Code gets no grant (its own
   `AllowedTools` apply) but must work inside the workspace: `AgentCommand.ClaudeCode` refuses a
@@ -257,10 +267,12 @@ One run of the agent with its own page, `UiCommand` over `AgentRun`:
 
 ## Command line vs configuration
 
-**The command line sets only the provider and its model.** `AgentSettings` has `--agent`, `-m|--model`, and
-`-p|--prompt` (the turn's input, not configuration), and nothing else. The `ui` command and the hidden `worker`
-command take only `--agent` and `--model` too. Endpoints, keys, thinking and sampling, and every `TapeAgent:*` setting are
-configuration-only by design. Don't add flags for them; that was an explicit decision.
+**The command line sets only the provider and its model.** `AgentSettings`, `UiSettings`, and `WorkerSettings`
+all extend the shared `ProviderSettings` base class, which declares `--agent` and `-m|--model`. `AgentSettings`
+adds `-p|--prompt` (the turn's input, not configuration). Endpoints, keys, thinking and sampling, and every
+`TapeAgent:*` setting are configuration-only by design. Don't add flags for them; that was an explicit decision.
+When adding a flag that must appear on all three commands, add it to `ProviderSettings`; command-specific flags
+stay on each command's own class.
 
 `AgentOptionsFactory.Build`:
 
