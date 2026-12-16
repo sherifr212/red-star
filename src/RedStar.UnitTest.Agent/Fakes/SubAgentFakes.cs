@@ -109,18 +109,35 @@ internal sealed class InProcessSubAgentLauncher(params ScriptedChatClient[] clie
     /// <summary>The workers' heartbeat interval; null for the production default.</summary>
     public TimeSpan? HeartbeatInterval { get; init; }
 
-    public async Task<ISubAgentConnection> LaunchAsync(string tapeName, string provider, string model, CancellationToken cancellationToken)
+    /// <summary>Where granted workspace tools work; null refuses grants, as a launcher without tools does.</summary>
+    public string? WorkspaceRoot { get; init; }
+
+    /// <summary>The tools each launch was granted, in launch order.</summary>
+    public List<IReadOnlyList<string>> LaunchedTools { get; } = [];
+
+    public Task<ISubAgentConnection> LaunchAsync(string tapeName, string provider, string model, CancellationToken cancellationToken) =>
+        LaunchAsync(tapeName, provider, model, [], cancellationToken);
+
+    public async Task<ISubAgentConnection> LaunchAsync(
+        string tapeName, string provider, string model, IReadOnlyList<string> tools, CancellationToken cancellationToken)
     {
+        if (tools.Count > 0 && WorkspaceRoot is null)
+        {
+            throw new InvalidOperationException("This launcher cannot grant workspace tools.");
+        }
+
         var client = clients[Interlocked.Increment(ref _next) - 1];
         var session = new TapeSession(new InMemoryTapeStore(), tapeName);
         var agent = client.AsAIAgent(new ChatClientAgentOptions { ChatOptions = new ChatOptions { Instructions = "sub-agent" } });
+        var workspace = tools.Count > 0 ? new WorkspaceTools(new Workspace(WorkspaceRoot!), tools) : null;
         var runner = new TapeAgentRunner(
-            agent, session, new TapeTools(session, allowCrossSession: false), new TapeAgentOptions { MaxStepsPerRun = MaxStepsPerRun });
+            agent, session, new TapeTools(session, allowCrossSession: false, workspace: workspace), new TapeAgentOptions { MaxStepsPerRun = MaxStepsPerRun });
         var connection = await InMemoryA2AConnection.StartAsync(new SubAgentWorker(runner, ReplyMaxChars, HeartbeatInterval), tapeName);
         lock (Connections)
         {
             LaunchedTapes.Add(tapeName);
             LaunchedModels.Add((provider, model));
+            LaunchedTools.Add(tools);
             Sessions.Add(session);
             Connections.Add(connection);
         }

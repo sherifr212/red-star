@@ -62,8 +62,9 @@ internal sealed class WorkerCommand(ProviderAgentBuilder providerAgentBuilder) :
             var (options, tapeOptions) = AgentOptionsFactory.Build(new AgentOverrides(settings.Agent, settings.Model));
             ITapeStore store = tapeOptions.Ephemeral ? new InMemoryTapeStore() : new JsonlTapeStore(tapeOptions.ResolveTapeDirectory());
             var session = new TapeSession(store, tapeOptions.Session);
-            var tools = new TapeTools(session, tapeOptions.AllowCrossSessionQuery);
-            var instructions = AgentInstructions.Build(tapeOptions.SystemPrompt, tapeOptions.AllowCrossSessionQuery, AgentRole.SubAgent);
+            var tools = new TapeTools(session, tapeOptions.AllowCrossSessionQuery, workspace: GrantedTools(tapeOptions));
+            var instructions = AgentInstructions.Build(
+                tapeOptions.SystemPrompt, tapeOptions.AllowCrossSessionQuery, AgentRole.SubAgent, tools.Workspace?.Granted);
             var provider = await providerAgentBuilder.BuildAsync(options, instructions, CancellationToken.None).ConfigureAwait(false);
 
             var runner = new TapeAgentRunner(provider.Agent, session, tools, tapeOptions);
@@ -75,7 +76,9 @@ internal sealed class WorkerCommand(ProviderAgentBuilder providerAgentBuilder) :
                 worker,
                 new SubAgentCardInfo($"redstar sub-agent {session.Current.Name}", $"A RedStar tape agent on {provider.Provider} {provider.Model}."),
                 token.Trim()).ConfigureAwait(false);
-            await err.WriteLineAsync($"sub-agent on {provider.Provider} {provider.Model} · tape {session.Current.Name} · {host.Endpoint}").ConfigureAwait(false);
+            await err.WriteLineAsync(
+                $"sub-agent on {provider.Provider} {provider.Model} · tape {session.Current.Name} · tools {(tools.Workspace is { } w ? string.Join(", ", w.Granted) : "none")} · {host.Endpoint}")
+                .ConfigureAwait(false);
             await announce.WriteLineAsync(SubAgentA2A.EndpointAnnouncement + host.Endpoint).ConfigureAwait(false);
 
             // Serve until the orchestrator closes our stdin (or dies, which closes it too).
@@ -92,5 +95,23 @@ internal sealed class WorkerCommand(ProviderAgentBuilder providerAgentBuilder) :
             await err.WriteLineAsync($"sub-agent failed to start: {ex.Message}").ConfigureAwait(false);
             return 1;
         }
+    }
+
+    /// <summary>
+    /// The workspace tools the orchestrator granted this sub-agent when it spawned it
+    /// (<see cref="SubAgentA2A.ToolsEnvironmentVariable"/>), in the directory it was started in; null for none.
+    /// </summary>
+    /// <remarks>A grant can only name tools the configuration makes available, the same check the orchestrator ran.</remarks>
+    internal static WorkspaceTools? GrantedTools(TapeAgentOptions tapeOptions, string? grant = null)
+    {
+        grant ??= Environment.GetEnvironmentVariable(SubAgentA2A.ToolsEnvironmentVariable) ?? "";
+        var names = grant.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (names.Length == 0)
+        {
+            return null;
+        }
+
+        var available = AgentCommand.AvailableTools(tapeOptions);
+        return new WorkspaceTools(new Workspace(Environment.CurrentDirectory), WorkspaceTools.Normalize(names, [.. available]), tapeOptions.Tools);
     }
 }

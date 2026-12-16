@@ -53,6 +53,13 @@ internal sealed record SubAgentBrief
     [JsonPropertyName("model")]
     public string Model { get; init; } = "";
 
+    /// <summary>
+    /// The workspace tools a local sub-agent may use, granted by the orchestrator when it spawns it and fixed for the
+    /// sub-agent's life; empty for none (tape tools only). Not allowed for an external agent, which has its own tools.
+    /// </summary>
+    [JsonPropertyName("tools")]
+    public IReadOnlyList<string> Tools { get; init; } = [];
+
     /// <summary>Throws when a required field is missing, so a vague delegation fails at the tool call.</summary>
     public void Validate()
     {
@@ -82,6 +89,13 @@ internal sealed record SubAgentBrief
             .AppendLine("## Context")
             .AppendLine(string.IsNullOrWhiteSpace(Context) ? "(none given)" : Context.Trim())
             .AppendLine("(This is all the context you are given. Find anything else with your own tools, or report what is missing.)");
+
+        if (Tools.Count > 0)
+        {
+            text.AppendLine().AppendLine("## Tools")
+                .Append("You may use ").Append(string.Join(", ", Tools))
+                .AppendLine(" in the workspace (the shared working directory; paths are relative to it, and nothing outside it is reachable).");
+        }
 
         if (Constraints.Count > 0)
         {

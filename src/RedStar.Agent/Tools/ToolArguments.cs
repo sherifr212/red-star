@@ -26,6 +26,18 @@ internal sealed class ToolArguments(IDictionary<string, object?>? arguments)
 
     public long? GetInt64(string name) => ToInt64(Get(name));
 
+    /// <summary>A boolean, also from "true"/"false" strings (models send both).</summary>
+    public bool? GetBool(string name) => Get(name) switch
+    {
+        null => null,
+        bool b => b,
+        JsonElement { ValueKind: JsonValueKind.True } => true,
+        JsonElement { ValueKind: JsonValueKind.False } => false,
+        JsonElement { ValueKind: JsonValueKind.String } e => bool.TryParse(e.GetString()?.Trim(), out var parsed) ? parsed : null,
+        string s => bool.TryParse(s.Trim(), out var parsed) ? parsed : null,
+        _ => null,
+    };
+
     public int? GetInt(string name) => GetInt64(name) is { } value ? (int)Math.Clamp(value, int.MinValue, int.MaxValue) : null;
 
     public IReadOnlyList<string> GetStringList(string name) =>

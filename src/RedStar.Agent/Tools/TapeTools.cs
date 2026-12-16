@@ -11,6 +11,11 @@ namespace RedStar.Agent.Tools;
 /// <summary>The outcome of one tool invocation, as recorded in the tape's tool_result entry.</summary>
 internal sealed record ToolOutcome(string Output, bool IsError = false);
 
+/// <summary>Who is calling a tool: the model's call id, and where a long-running tool reports output as it arrives.</summary>
+/// <param name="CallId">The tool call's id, as recorded on the tape.</param>
+/// <param name="Progress">Receives partial output (shell lines) while the tool runs; null to drop it.</param>
+internal sealed record ToolInvocation(string CallId, Action<string>? Progress = null);
+
 /// <summary>
 /// The model-callable tape tools. They are handed to the provider as <em>declarations only</em>
 /// (<see cref="AIFunctionFactory.CreateDeclaration"/>), so Microsoft.Extensions.AI's function-invoking client
@@ -27,6 +32,10 @@ internal sealed class TapeTools
     public const string Info = "tape_info";
     public const string Correct = "tape_correct";
     public const string SessionQuery = "session_query";
+    public const string PlanUpdate = "plan_update";
+
+    /// <summary>The statuses a <see cref="PlanUpdate"/> item may have.</summary>
+    public static readonly IReadOnlyList<string> PlanStatuses = ["pending", "in_progress", "done", "failed", "blocked"];
 
     private const int MaxReadEntries = 50;
     private const int MaxOutputChars = 12_000;
@@ -34,30 +43,50 @@ internal sealed class TapeTools
     private readonly TapeSession _session;
     private readonly bool _allowCrossSession;
     private readonly SubAgentTools? _subAgents;
+    private readonly WorkspaceTools? _workspace;
+    private readonly bool _plan;
 
     /// <param name="session">The tape the tools act on.</param>
     /// <param name="allowCrossSession">Adds <see cref="SessionQuery"/>.</param>
     /// <param name="subAgents">The orchestrator's sub-agent tools, offered and dispatched alongside the tape tools;
     /// null for a solo agent or a sub-agent.</param>
-    public TapeTools(TapeSession session, bool allowCrossSession, SubAgentTools? subAgents = null)
+    /// <param name="workspace">The workspace tools this agent was granted; null for none.</param>
+    /// <param name="plan">Adds <see cref="PlanUpdate"/> (the orchestrator's plan).</param>
+    public TapeTools(
+        TapeSession session, bool allowCrossSession, SubAgentTools? subAgents = null, WorkspaceTools? workspace = null, bool plan = false)
     {
         ArgumentNullException.ThrowIfNull(session);
         _session = session;
         _allowCrossSession = allowCrossSession;
         _subAgents = subAgents;
+        _workspace = workspace;
+        _plan = plan;
         var declarations = BuildDeclarations(allowCrossSession);
+        if (plan)
+        {
+            declarations.Add(PlanDeclaration());
+        }
+
         if (subAgents is not null)
         {
             declarations.AddRange(subAgents.Declarations);
         }
 
+        if (workspace is not null)
+        {
+            declarations.AddRange(workspace.Declarations);
+        }
+
         Declarations = declarations;
     }
+
+    /// <summary>The workspace tools this agent has, if any.</summary>
+    public WorkspaceTools? Workspace => _workspace;
 
     public IReadOnlyList<AITool> Declarations { get; }
 
     public async Task<ToolOutcome> InvokeAsync(
-        string name, IDictionary<string, object?>? arguments, CancellationToken cancellationToken = default)
+        string name, IDictionary<string, object?>? arguments, CancellationToken cancellationToken = default, ToolInvocation? invocation = null)
     {
         var args = new ToolArguments(arguments);
         try
@@ -72,16 +101,80 @@ internal sealed class TapeTools
                 Info => await InfoAsync(cancellationToken).ConfigureAwait(false),
                 Correct => await CorrectAsync(args, cancellationToken).ConfigureAwait(false),
                 SessionQuery when _allowCrossSession => await SessionQueryAsync(args, cancellationToken).ConfigureAwait(false),
+                PlanUpdate when _plan => await PlanAsync(args, cancellationToken).ConfigureAwait(false),
                 _ when _subAgents is not null && SubAgentTools.Handles(name) =>
-                    await _subAgents.InvokeAsync(name, args, cancellationToken).ConfigureAwait(false),
+                    await _subAgents.InvokeAsync(name, args, cancellationToken, invocation?.CallId).ConfigureAwait(false),
+                _ when _workspace?.Handles(name) == true =>
+                    await _workspace.InvokeAsync(name, args, invocation?.Progress, cancellationToken).ConfigureAwait(false),
                 _ => new ToolOutcome($"error: unknown tool '{name}'", IsError: true),
             };
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or JsonException or FormatException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or JsonException or FormatException
+                                       or IOException or UnauthorizedAccessException)
         {
             return new ToolOutcome($"error: {ex.Message}", IsError: true);
         }
     }
+
+    /// <summary>
+    /// The latest plan on <paramref name="entries"/> (the data of the last <see cref="TapeEventNames.Plan"/> event), or
+    /// null when the orchestrator never wrote one.
+    /// </summary>
+    public static JsonElement? LatestPlan(IEnumerable<TapeEntry> entries) =>
+        entries.LastOrDefault(e => e.EventName == TapeEventNames.Plan) is { } plan && plan.Payload.TryGetProperty("data", out var data)
+            ? data.Clone()
+            : null;
+
+    /// <summary>
+    /// Replaces the plan: recorded as a <see cref="TapeEventNames.Plan"/> event (the call itself, with the items, is
+    /// what the model's view shows), and read back by the UI as the run's plan.
+    /// </summary>
+    private async Task<ToolOutcome> PlanAsync(ToolArguments args, CancellationToken cancellationToken)
+    {
+        var items = args.GetObjectList("items").Select((item, index) =>
+        {
+            var status = (item.GetString("status") ?? "pending").Trim().ToLowerInvariant();
+            if (!PlanStatuses.Contains(status))
+            {
+                throw new ArgumentException($"Plan item {index + 1}: status '{status}' is not one of {string.Join(", ", PlanStatuses)}.");
+            }
+
+            return new
+            {
+                id = item.GetString("id") is { Length: > 0 } id ? id.Trim() : (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                title = item.RequireString("title").Trim(),
+                status,
+                assignee = item.GetString("assignee")?.Trim() is { Length: > 0 } assignee ? assignee : null,
+                note = item.GetString("note")?.Trim() is { Length: > 0 } note ? note : null,
+            };
+        }).ToList();
+        if (items.Count == 0)
+        {
+            throw new ArgumentException("'items' is missing or empty. Pass the whole plan: {\"items\":[{\"id\":\"1\",\"title\":\"...\",\"status\":\"pending\"}]}.");
+        }
+
+        var entry = await _session.Current.AppendEventAsync(TapeEventNames.Plan, new { items }, TapeOrigins.Agent, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        var done = items.Count(i => i.status == "done");
+        return Json(new { ok = true, plan_id = entry.Id, items = items.Count, done, open = items.Count(i => i.status is "pending" or "in_progress" or "blocked") });
+    }
+
+    private static AIFunctionDeclaration PlanDeclaration() =>
+        Declare(
+            PlanUpdate,
+            "Record the execution plan for the user's request: every work item with its status, and who does it. Call it " +
+            "after planning and again whenever an item's status changes (pass the WHOLE plan each time). The user sees it.",
+            """
+            {"type":"object","properties":{
+              "items":{"type":"array","items":{"type":"object","properties":{
+                "id":{"type":"string","description":"Stable id, e.g. \"1\"."},
+                "title":{"type":"string","description":"The work item, in a few words."},
+                "status":{"type":"string","enum":["pending","in_progress","done","failed","blocked"]},
+                "assignee":{"type":"string","description":"Who does it: a sub-agent id (sa1), an external agent's name, or \"me\"."},
+                "note":{"type":"string","description":"One short line, e.g. why it failed."}},
+               "required":["title","status"]}}},
+             "required":["items"]}
+            """);
 
     private async Task<ToolOutcome> HandoffAsync(ToolArguments args, CancellationToken cancellationToken)
     {

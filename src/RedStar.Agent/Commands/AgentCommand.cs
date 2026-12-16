@@ -20,92 +20,44 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
     protected override async Task<int> ExecuteAsync(CommandContext context, AgentSettings settings, CancellationToken cancellationToken)
     {
         var err = ConsoleRunObserver.Error;
-
-        RedStar.Base.RedStarOptions options;
-        TapeAgentOptions tapeOptions;
-        try
+        await using var run = await AgentRun.StartAsync(
+            providerAgentBuilder, new AgentOverrides(settings.Agent, settings.Model), err, subAgentObserver: null, cancellationToken).ConfigureAwait(false);
+        if (run is null)
         {
-            (options, tapeOptions) = AgentOptionsFactory.Build(new AgentOverrides(settings.Agent, settings.Model));
-        }
-        catch (ArgumentException ex)
-        {
-            err.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
             return 1;
         }
 
-        ITapeStore store = tapeOptions.Ephemeral ? new InMemoryTapeStore() : new JsonlTapeStore(tapeOptions.ResolveTapeDirectory());
-        TapeSession session;
-        try
-        {
-            session = new TapeSession(store, tapeOptions.Session);
-        }
-        catch (ArgumentException ex)
-        {
-            err.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
-            return 1;
-        }
-
-        var role = tapeOptions.Orchestrate ? AgentRole.Orchestrator : AgentRole.Solo;
-        var instructions = AgentInstructions.Build(tapeOptions.SystemPrompt, tapeOptions.AllowCrossSessionQuery, role);
-
-        ProviderAgent provider;
-        try
-        {
-            provider = await providerAgentBuilder.BuildAsync(options, instructions, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or ArgumentException)
-        {
-            err.MarkupLine($"[red]Could not start the {Markup.Escape(options.Agent)} provider:[/] {Markup.Escape(ex.Message)}");
-            err.MarkupLine(
-                $"[grey]redstar-agent reads provider settings from configuration only: RedStar:Agents:{Markup.Escape(options.Agent)}:* " +
-                $"in appsettings.local.json, or RedStar__Agents__{Markup.Escape(options.Agent)}__* environment variables.[/]");
-            return 1;
-        }
-
-        RemoteAgentConnector? remoteAgents = null;
-        ClaudeCodeAgentConnector? claudeCode = null;
-        IRemoteAgentConnector? externalAgents = null;
-        try
-        {
-            if (role == AgentRole.Orchestrator)
-            {
-                remoteAgents = tapeOptions.RemoteAgents.Count > 0 ? new RemoteAgentConnector(tapeOptions.RemoteAgents) : null;
-                claudeCode = ClaudeCode(tapeOptions, options);
-                externalAgents = remoteAgents is null && claudeCode is null ? null : new CompositeAgentConnector([remoteAgents, claudeCode]);
-            }
-        }
-        catch (ArgumentException ex)
-        {
-            remoteAgents?.Dispose();
-            err.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
-            return 1;
-        }
-
-        using var remoteAgentsLifetime = remoteAgents;
-
-        // Each task names the provider and model its sub-agent runs on: nothing is inherited from the orchestrator.
-        await using var pool = role == AgentRole.Orchestrator
-            ? new SubAgentPool(
-                new ProcessSubAgentLauncher(),
-                store,
-                () => session.Current.Name,
-                SubAgentOptions(tapeOptions) with { Host = $"{provider.Provider} {provider.Model}" },
-                ConsoleRunObserver.SubAgentLog,
-                externalAgents)
-            : null;
-
-        var tools = new TapeTools(session, tapeOptions.AllowCrossSessionQuery, pool is null ? null : new SubAgentTools(pool));
-        var runner = new TapeAgentRunner(provider.Agent, session, tools, tapeOptions);
-        var observer = new ConsoleRunObserver(showReasoning: tapeOptions.ShowReasoning);
-
-        PrintBanner(err, provider, session, store, tapeOptions, tapeOptions.Ephemeral, pool, claudeCode);
+        var observer = new ConsoleRunObserver(showReasoning: run.TapeOptions.ShowReasoning);
+        run.PrintBanner(err);
 
         if (!string.IsNullOrWhiteSpace(settings.Prompt))
         {
-            return await RunTurnAsync(runner, settings.Prompt, observer, cancellationToken).ConfigureAwait(false) ? 0 : 1;
+            return await RunTurnAsync(run.Runner, settings.Prompt, observer, cancellationToken).ConfigureAwait(false) ? 0 : 1;
         }
 
-        return await RunInteractiveAsync(runner, session, pool, observer, cancellationToken).ConfigureAwait(false);
+        return await RunInteractiveAsync(run.Runner, run.Session, run.Pool, observer, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The workspace tools this run offers (<c>TapeAgent:Tools:Available</c>, every tool when empty), in canonical order.
+    /// </summary>
+    internal static IReadOnlyList<string> AvailableTools(TapeAgentOptions tapeOptions)
+    {
+        var configured = tapeOptions.Tools.Available.Where(t => !string.IsNullOrWhiteSpace(t)).ToList();
+        if (configured.Count == 0)
+        {
+            return WorkspaceTools.All;
+        }
+
+        try
+        {
+            var normalized = WorkspaceTools.Normalize(configured);
+            return [.. WorkspaceTools.All.Where(normalized.Contains)];
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ArgumentException($"TapeAgent:Tools:Available: {ex.Message}");
+        }
     }
 
     /// <summary>
@@ -125,10 +77,25 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
     /// The built-in Claude Code sub-agent, when <c>TapeAgent:ClaudeCode:Enabled</c> is on and the <c>claude</c> CLI
     /// (<c>RedStar:Agents:ClaudeCode:CliPath</c>) is found; null otherwise.
     /// </summary>
-    internal static ClaudeCodeAgentConnector? ClaudeCode(TapeAgentOptions tapeOptions, RedStar.Base.RedStarOptions options) =>
-        tapeOptions.ClaudeCode.Enabled && ClaudeCodeAgentConnector.FindCli(options.Agents.ClaudeCode.CliPath) is { } cli
-            ? new ClaudeCodeAgentConnector(tapeOptions.ClaudeCode, options.Agents.ClaudeCode, cli)
-            : null;
+    /// <exception cref="ArgumentException"><c>TapeAgent:ClaudeCode:WorkingDirectory</c> is outside the workspace: every
+    /// sub-agent, Claude Code included, works only in the run's working directory and what is nested in it.</exception>
+    internal static ClaudeCodeAgentConnector? ClaudeCode(TapeAgentOptions tapeOptions, RedStar.Base.RedStarOptions options, string? workspaceRoot = null)
+    {
+        if (!tapeOptions.ClaudeCode.Enabled || ClaudeCodeAgentConnector.FindCli(options.Agents.ClaudeCode.CliPath) is not { } cli)
+        {
+            return null;
+        }
+
+        var workspace = new Workspace(workspaceRoot ?? Environment.CurrentDirectory);
+        if (tapeOptions.ClaudeCode.WorkingDirectory.Trim() is { Length: > 0 } directory
+            && !workspace.Contains(Environment.ExpandEnvironmentVariables(directory)))
+        {
+            throw new ArgumentException(
+                $"TapeAgent:ClaudeCode:WorkingDirectory '{directory}' is outside the workspace ({workspace.Root}); sub-agents may only work inside it.");
+        }
+
+        return new ClaudeCodeAgentConnector(tapeOptions.ClaudeCode, options.Agents.ClaudeCode, cli);
+    }
 
     private static async Task<int> RunInteractiveAsync(
         TapeAgentRunner runner, TapeSession session, SubAgentPool? pool, ConsoleRunObserver observer, CancellationToken cancellationToken)
@@ -214,40 +181,6 @@ internal sealed class AgentCommand(ProviderAgentBuilder providerAgentBuilder) : 
         finally
         {
             System.Console.CancelKeyPress -= onCancel;
-        }
-    }
-
-    private static void PrintBanner(
-        IAnsiConsole err, ProviderAgent provider, TapeSession session, ITapeStore store, TapeAgentOptions tape, bool ephemeral,
-        SubAgentPool? pool, ClaudeCodeAgentConnector? claudeCode)
-    {
-        var where = ephemeral ? "memory (ephemeral)" : store is JsonlTapeStore jsonl ? jsonl.RootDirectory : "?";
-        err.MarkupLine(
-            $"[bold red]RedStar agent[/] · [bold]{Markup.Escape(provider.Provider)}[/] {Markup.Escape(provider.Model)} " +
-            $"[grey]({Markup.Escape(provider.Endpoint)})[/]");
-        err.MarkupLine(
-            $"[grey]tape[/] {Markup.Escape(session.Current.Name)} [grey]in[/] {Markup.Escape(where)} " +
-            $"[grey]· budget ~{tape.ContextBudgetTokens} tokens · auto-handoff {(tape.AutoHandoff ? "on" : "off")} · max {tape.MaxStepsPerRun} steps[/]");
-        err.MarkupLine(
-            pool is not null
-                ? $"[grey]orchestrator: delegates to up to {tape.MaxSubAgents} sub-agents, each on the provider and model its task names · " +
-                  $"replies capped at {tape.SubAgentReplyMaxChars} chars" +
-                  (pool.RemoteAgents.Count > 0 ? $" · external agents: {Markup.Escape(string.Join(", ", pool.RemoteAgents.Select(a => a.Name)))}" : "") + "[/]"
-                : "[grey]solo agent (TapeAgent:Orchestrate is off)[/]");
-        if (claudeCode is not null)
-        {
-            var cli = claudeCode.EffectiveOptions;
-            err.MarkupLine(
-                $"[grey]Claude Code sub-agent: {Markup.Escape(cli.CliPath)} · tools {Markup.Escape(string.Join(", ", cli.AllowedTools))} · " +
-                $"in {Markup.Escape(cli.WorkingDirectory)}[/]");
-        }
-        else if (pool is not null && tape.ClaudeCode.Enabled)
-        {
-            err.MarkupLine("[grey]Claude Code sub-agent: off (the claude CLI was not found; see RedStar:Agents:ClaudeCode:CliPath)[/]");
-        }
-        if (provider.ModelNote is { Length: > 0 } note)
-        {
-            err.MarkupLine($"[grey]{Markup.Escape(note)}[/]");
         }
     }
 }

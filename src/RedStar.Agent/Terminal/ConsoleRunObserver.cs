@@ -108,6 +108,8 @@ internal sealed class ConsoleRunObserver : IRunObserver
         Err.MarkupLine($"[yellow]→ {Markup.Escape(call.Name)}[/] [grey]{Markup.Escape(Shorten(call.Arguments.GetRawText(), 160))}[/]");
     }
 
+    public void OnToolProgress(RecordedToolCall call, string text) => Err.Markup($"[grey]{Markup.Escape(text)}[/]");
+
     public void OnToolResult(RecordedToolCall call, ToolOutcome outcome)
     {
         var color = outcome.IsError ? "red" : "green";

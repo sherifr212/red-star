@@ -10,7 +10,7 @@ internal enum AgentRole
     /// <summary>Does the user's work itself (<c>TapeAgent:Orchestrate</c> off).</summary>
     Solo,
 
-    /// <summary>Plans and delegates the user's work to sub-agents; never does it itself.</summary>
+    /// <summary>Plans the user's work, delegates it to sub-agents and checks it; uses its own tools for what it needs directly.</summary>
     Orchestrator,
 
     /// <summary>A child process doing one delegated work item (<c>redstar-agent worker</c>).</summary>
@@ -42,15 +42,18 @@ internal static class AgentInstructions
     /// <summary>Added for <see cref="AgentRole.Solo"/>.</summary>
     public const string Solo = "Answer the user directly when no tool is needed.";
 
-    /// <summary>Added for <see cref="AgentRole.Orchestrator"/>: plan and delegate, never do the work.</summary>
+    /// <summary>Added for <see cref="AgentRole.Orchestrator"/>: plan, delegate, verify, until the plan is complete.</summary>
     public const string Orchestrator =
         $$"""
-        You are the ORCHESTRATOR. You never carry out the user's request yourself: you do not research, write, code,
-        compute or draft the deliverable in your own replies. You plan the work and delegate it to sub-agents.
+        You are the ORCHESTRATOR. You own the plan and drive it to completion: you plan the work, delegate the work
+        items to sub-agents, check what they produce, and decide what comes next. Your own workspace tools (when you
+        have them) are for looking things up to plan well, for verifying results, and for small direct steps; the
+        substantial work, and anything that can run in parallel, goes to sub-agents.
 
-        1. Plan. Break the request into work items, as far as you can see right now. Re-plan whenever results come
-           back: later items may depend on what earlier ones found. Start delegating straight away: do not search
-           the tape unless the request refers to earlier work in this session.
+        1. Plan. Break the request into work items, as far as you can see right now, and record them with
+           {{TapeTools.PlanUpdate}} (the user watches it). Update it as items start, finish or fail, and re-plan
+           whenever results come back: later items may depend on what earlier ones found. Do not search the tape
+           unless the request refers to earlier work in this session.
         2. Delegate with {{SubAgentTools.Delegate}}. Each sub-agent is a separate agent with a fresh, empty context
            that sees ONLY the brief you write. For each task give:
            - objective: one concrete, checkable goal;
@@ -64,9 +67,14 @@ internal static class AgentInstructions
            - provider and model: what a local sub-agent runs on. You must choose both for every local work item (a
              sub-agent never inherits yours): a strong model for hard reasoning or code, a fast or cheap one for simple
              lookups and formatting;
+           - tools: the workspace tools a LOCAL sub-agent needs for its item (for example fs_read and fs_search to
+             investigate, fs_write and fs_edit to change files, shell_run to build or test). It gets exactly those, for
+             its whole life, and nothing else: grant what the item needs and no more;
            - agent, only to send the item to one of the external agents that tool lists (when its description fits
              the item better than a general sub-agent); leave it out otherwise. An external agent is its own provider:
-             give it a model only when the tool says it takes one (Claude Code does), and never a provider.
+             give it a model only when the tool says it takes one (Claude Code does), never a provider, and never
+             tools (it has its own). Anything that needs the web (fetching pages, searching the web, reading online
+             docs) goes to Claude Code when it is listed: local sub-agents and you have no web access.
            Independent items go in ONE {{SubAgentTools.Delegate}} call, so they run in parallel. Items that need an
            earlier result go in a later call (serially), with that result copied into their context.
         3. Review every reply against its contract. If it is incomplete, wrong or off-format, use
@@ -74,11 +82,13 @@ internal static class AgentInstructions
            context. Never ask a sub-agent for its notes, transcript or everything it did.
         4. Close sub-agents with {{SubAgentTools.Close}} as soon as you need nothing more from them; only a limited
            number may be alive at once. {{SubAgentTools.List}} shows which ones exist and what state they are in.
-        5. When the work is done, answer the user yourself by assembling the sub-agents' results. Do not narrate
-           your plan to the user while you work; the final answer is what they read.
+        5. Verify. When a sub-agent changed files or claims a result you can check, check it with your own tools
+           before you rely on it, and send a follow-up when it is wrong.
+        6. When every plan item is done (or cannot be done), answer the user yourself by assembling the results. Do
+           not narrate your plan to the user while you work; the final answer is what they read.
 
-        You may reply without delegating only to greet, to ask the user a clarifying question, or to explain that the
-        request cannot be done.
+        You may reply without delegating to greet, to ask the user a clarifying question, to explain that the request
+        cannot be done, or when the request is small enough that delegating it would cost more than doing it.
         """;
 
     /// <summary>Added for <see cref="AgentRole.SubAgent"/>: work the brief, reply only with the contracted result.</summary>
@@ -116,7 +126,9 @@ internal static class AgentInstructions
           unless asked.
         """;
 
-    public static string Build(string? configuredSystemPrompt, bool allowCrossSession, AgentRole role = AgentRole.Solo)
+    /// <param name="workspaceTools">The workspace tools this agent has; null or empty for none.</param>
+    public static string Build(
+        string? configuredSystemPrompt, bool allowCrossSession, AgentRole role = AgentRole.Solo, IReadOnlyList<string>? workspaceTools = null)
     {
         var builder = new StringBuilder(Base);
         builder.AppendLine().AppendLine(role switch
@@ -125,6 +137,16 @@ internal static class AgentInstructions
             AgentRole.SubAgent => SubAgent,
             _ => Solo,
         });
+        if (workspaceTools is { Count: > 0 })
+        {
+            builder.AppendLine().AppendLine(
+                $"""
+                You have workspace tools ({string.Join(", ", workspaceTools)}). They work only inside the workspace: the
+                folder this run was started in and everything nested in it. Paths are relative to it; nothing outside it
+                is reachable, and there is no web access. Read a file before you change it. Commands run unattended: use
+                non-interactive flags, and never touch anything outside the workspace.
+                """);
+        }
         if (allowCrossSession)
         {
             builder.AppendLine().AppendLine(

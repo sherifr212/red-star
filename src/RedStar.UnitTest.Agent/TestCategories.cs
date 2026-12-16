@@ -30,6 +30,12 @@ internal static class TestCategories
     /// <summary><c>Orchestration/</c> and the <c>subagent_*</c> tools: workers, the pool, A2A, external agents.</summary>
     public const string Orchestration = "Orchestration";
 
+    /// <summary>The workspace tools: confinement, the file tools, the shell.</summary>
+    public const string Tools = "Tools";
+
+    /// <summary>The run UI: the AG-UI event bridge and host.</summary>
+    public const string AgUi = "AgUi";
+
     /// <summary><c>Terminal/</c>: console rendering.</summary>
     public const string Terminal = "Terminal";
 
@@ -52,7 +58,7 @@ internal static class TestCategories
     public const string Claude = "Claude";
 
     public static IReadOnlyList<string> All { get; } =
-        [Tapes, Context, Runtime, Orchestration, Terminal, Configuration, Conventions, Processes, Claude];
+        [Tapes, Context, Runtime, Orchestration, Tools, AgUi, Terminal, Configuration, Conventions, Processes, Claude];
 }
 
 [Trait(TestCategories.Name, TestCategories.Conventions)]

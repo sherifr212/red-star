@@ -12,7 +12,9 @@ here are the executable form of that guide's invariants.
 - It's part of both `src/RedStar.slnx` and the agent-only `src/RedStar.Agent.slnx`, where it sits in the
   `Agent` folder right after `RedStar.Agent`.
 - Everything runs in memory: `InMemoryTapeStore`, scripted chat clients, and in-memory configuration. No file
-  system, except the read-only check of the tracked config files described below. No network: A2A endpoints run on
+  system, except the read-only check of the tracked config files described below, and the workspace tools'
+  tests (`Tools`, and the grant and UI tests that use a tool), which work in their own fresh `%TEMP%/redstar-*`
+  folder and delete it afterwards (xUnit 2 calls `IDisposable`/`IAsyncLifetime`, not `IAsyncDisposable`). No network: A2A endpoints run on
   ASP.NET's in-memory test server (`Microsoft.AspNetCore.TestHost`), never a socket.
 - **Except two categories, which run what a user runs.** `Processes` starts the real, built `redstar-agent`
   (orchestrator and `worker` children) with real sockets and tapes on disk, against a scripted model endpoint on
@@ -36,6 +38,9 @@ here are the executable form of that guide's invariants.
 | `ConsoleRunObserverTests` | Redirected stdout getting only the final answer (narration from tool steps held back), terminal output streaming, and the tagged `<result>` rendering of sub-agent replies (which a reply can't break out of) |
 | `SubAgentProcessTests` | Real processes: a pool on real `worker` children (a parallel stage that provably overlaps, a follow-up answered from the worker's kept context, tapes on disk, close ending the processes), cancellation killing a child, a child that can't start reporting its own stderr reason, `redstar-agent -p` running a parallel stage, follow-up, serial stage and close and answering from their results, and the REPL keeping sub-agents alive across user turns until `,quit` |
 | `ClaudeLiveTests` | The real `claude` CLI: the Claude Code sub-agent reading a file with its own tool and answering a follow-up from its kept session; the real `redstar-agent` offering Claude Code out of the box and answering from its result; and a whole orchestration run by Claude's own decisions (through `ClaudeBridge`): a parallel stage of two local workers on the provider and model it named, close, and an answer built from their results. Assertions check only facts a model had to get from the work (a random number in a file, arithmetic), never wording; a wrong fact (a model slip, relayed exactly) gets up to `ModelAttempts` tries, the plumbing none |
+| `WorkspaceToolsTests` | The workspace tools through `TapeTools`: only granted tools declared or run, `Normalize`, paths outside the workspace (`..`, absolute) refused for reading and writing, links and junctions never followed, `.git` readable but not writable, `fs_write` replacing only with `overwrite` after a read, `fs_edit` exact-unique matching and refusing a file changed since it was read, numbered reads, list and search, `shell_run` streaming output and failing on a non-zero exit, and its environment without RedStar settings |
+| `SubAgentGrantAndActivityTests` | Tools granted per spawn: exactly what the sub-agent's model is offered and can use in the workspace, none without a grant, an ungrantable tool refusing the stage before anything starts, tools refused for an external agent, the worker reading its grant from the spawn environment; activity of parallel sub-agents reaching the pool's observer attributed per turn (with the delegating call id and the brief as sent) and never the reply; `SubAgentActivity` round-tripping |
+| `AgUiHostTests` | The run UI on the in-memory test server: the page without a token but every API with it (and the CSP), a turn streamed as AG-UI events (`RUN_STARTED`, `MESSAGES_SNAPSHOT`, `STATE_SNAPSHOT`, text, `RUN_FINISHED`) and recorded on the tape, client-sent history ignored, bad input and another thread refused, one turn at a time (409), tool calls and the plan streamed; `AgUiEventBridge` nesting parallel sub-agent turns under their run ids with prefixed tool ids, closing what they opened, and dropping events outside a run |
 | `CategoryConventionTests` (in `TestCategories.cs`) | Every test class has exactly one known category (see [Test categories](#test-categories)) |
 | `ProviderAgentBuilderTests` | Kilo routing through `ProviderAgentBuilder` against a fake gateway: model listing, rejecting a model that isn't listed, no `Authorization` header without a key, `DefaultProvider` routing |
 
@@ -59,7 +64,8 @@ here are the executable form of that guide's invariants.
   handler in `SubAgentHost` on the in-memory test server and connects MAF's `A2AAgent` from its agent card, so
   only the process is faked.
   - **Real workers.** `InProcessSubAgentLauncher` hosts a real `SubAgentWorker` and `TapeAgentRunner` per
-    sub-agent, each driven by the next `ScriptedChatClient`.
+    sub-agent, each driven by the next `ScriptedChatClient`. Set its `WorkspaceRoot` to let it grant workspace
+    tools (`LaunchedTools` records each grant); without one it refuses grants, like the other fakes.
   - **Scripted turns.** `ScriptedSubAgentLauncher` (and `ScriptedRemoteConnector` for external agents) runs a
     test script per turn with a `ScriptedTurn`: `ReplyAsync`, `PartialAsync` (an artifact without ending the turn), `ProgressAsync`, `FailAsync`, `AskAsync`
     (`input-required`), `TaskName`/`FollowUp` parsed from the prompt. A script that returns without replying is a
@@ -108,7 +114,9 @@ category or an unknown one, so a new test class must pick one (or add a category
 | `Tapes` | `TapeTests` | `Tapes/` |
 | `Context` | `ViewAssemblerTests` | `Context/` |
 | `Runtime` | `TapeAgentRunnerTests` | `Runtime/` (the loop, compaction, instructions) |
-| `Orchestration` | `SubAgentWorkerTests`, `SubAgentPoolTests`, `ClaudeCodeSubAgentTests` | `Orchestration/`, `Tools/SubAgentTools`, `Commands/WorkerCommand` |
+| `Orchestration` | `SubAgentWorkerTests`, `SubAgentPoolTests`, `ClaudeCodeSubAgentTests`, `SubAgentGrantAndActivityTests` | `Orchestration/`, `Tools/SubAgentTools`, `Commands/WorkerCommand` |
+| `Tools` | `WorkspaceToolsTests` | `Tools/Workspace`, `Tools/WorkspaceTools`, `Tools/TapeTools` dispatch |
+| `AgUi` | `AgUiHostTests` | `Ui/`, `Commands/UiCommand` |
 | `Terminal` | `ConsoleRunObserverTests` | `Terminal/` |
 | `Configuration` | `AgentOptionsFactoryTests`, `ProviderAgentBuilderTests` | `Configuration/`, `ProviderAgentBuilder`, tracked `appsettings*.json` |
 | `Conventions` | `CategoryConventionTests` | this test project's structure |

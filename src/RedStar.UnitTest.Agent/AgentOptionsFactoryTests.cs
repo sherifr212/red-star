@@ -173,7 +173,9 @@ public sealed class AgentOptionsFactoryTests
                 ("TapeAgent:RemoteAgents:0:AllowedHosts:0", "api.example.com"),
                 ("TapeAgent:ClaudeCode:Enabled", "false"), ("TapeAgent:ClaudeCode:Name", "coder"),
                 ("TapeAgent:ClaudeCode:AllowedTools:0", "Read"), ("TapeAgent:ClaudeCode:AllowedTools:1", "Edit"),
-                ("TapeAgent:ClaudeCode:WorkingDirectory", "C:/work"), ("TapeAgent:ClaudeCode:MaxBudgetUsd", "0.5")),
+                ("TapeAgent:ClaudeCode:WorkingDirectory", "C:/work"), ("TapeAgent:ClaudeCode:MaxBudgetUsd", "0.5"),
+                ("TapeAgent:Tools:Available:0", "fs_read"), ("TapeAgent:Tools:Shell", "bash"), ("TapeAgent:Tools:ShellTimeoutSeconds", "9"),
+                ("TapeAgent:Ui:Port", "5799"), ("TapeAgent:Ui:OpenBrowser", "false")),
             new AgentOverrides());
 
         Assert.Equal("work", tape.Session);
@@ -190,6 +192,9 @@ public sealed class AgentOptionsFactoryTests
         Assert.False(tape.ClaudeCode.Enabled);
         Assert.Equal(("coder", "C:/work", 0.5), (tape.ClaudeCode.Name, tape.ClaudeCode.WorkingDirectory, tape.ClaudeCode.MaxBudgetUsd));
         Assert.Equal(["Read", "Edit"], tape.ClaudeCode.AllowedTools);
+        Assert.Equal(["fs_read"], tape.Tools.Available);
+        Assert.Equal(("bash", 9), (tape.Tools.Shell, tape.Tools.ShellTimeoutSeconds));
+        Assert.Equal((5799, false), (tape.Ui.Port, tape.Ui.OpenBrowser));
     }
 
     [Fact]
@@ -242,6 +247,9 @@ public sealed class AgentOptionsFactoryTests
         Assert.True(configuration.GetSection("RedStar:Agents:ClaudeCode:CliPath").Exists(), $"{file} has no RedStar:Agents:ClaudeCode section");
         Assert.True(tape.ClaudeCode.Enabled);
         Assert.Empty(tape.ClaudeCode.AllowedTools); // a list in the template would merge by index with the user's
+        Assert.True(configuration.GetSection("TapeAgent:Tools:ShellTimeoutSeconds").Exists(), $"{file} has no TapeAgent:Tools section");
+        Assert.True(configuration.GetSection("TapeAgent:Ui:Port").Exists(), $"{file} has no TapeAgent:Ui section");
+        Assert.Empty(tape.Tools.Available); // empty = every tool; a list here would merge by index with the user's
     }
 
     private static string AgentProjectDirectory =>

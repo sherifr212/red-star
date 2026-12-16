@@ -52,12 +52,16 @@ services.AddHttpClient<KiloHttpClient>().AddHttpMessageHandler(() => new Conditi
 services.AddSingleton<ProviderAgentBuilder>();
 services.AddTransient<AgentCommand>();
 services.AddTransient<WorkerCommand>();
+services.AddTransient<UiCommand>();
 
 var app = new CommandApp<AgentCommand>(new TypeRegistrar(services));
 app.Configure(config =>
 {
     config.SetApplicationName("redstar-agent");
     config.Settings.StrictParsing = true;
+
+    // One run with its own web UI (AG-UI over loopback).
+    config.AddCommand<UiCommand>(UiCommand.Name).WithDescription("Run the agent with its own web UI for this run.");
 
     // A sub-agent process, started by an orchestrator over stdin/stdout -- not for interactive use.
     config.AddCommand<WorkerCommand>(ProcessSubAgentLauncher.WorkerCommandName).IsHidden();

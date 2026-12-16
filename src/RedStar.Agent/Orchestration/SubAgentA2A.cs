@@ -63,6 +63,12 @@ internal static class SubAgentA2A
     public const string TruncatedKey = "redstar.truncated";
 
     /// <summary>
+    /// Working-status metadata key carrying one <see cref="SubAgentActivity"/>: what the worker is doing right now
+    /// (its streamed text, a tool call, a tool result, ...), for the orchestrator's observers, never its model.
+    /// </summary>
+    public const string EventKey = "redstar.event";
+
+    /// <summary>
     /// The one line a worker writes to its stdout once its A2A endpoint is listening, followed by the endpoint's
     /// base URL. The worker binds an OS-chosen loopback port, so this is how the orchestrator learns it.
     /// </summary>
@@ -73,6 +79,12 @@ internal static class SubAgentA2A
     /// one per worker, so other local processes can't drive a sub-agent through its loopback port.
     /// </summary>
     public const string TokenEnvironmentVariable = "REDSTAR_SUBAGENT_TOKEN";
+
+    /// <summary>
+    /// Environment variable carrying the workspace tools the orchestrator granted a worker when it spawned it, comma
+    /// separated (empty: tape tools only). Set once at spawn, so a sub-agent's tools are fixed for its life.
+    /// </summary>
+    public const string ToolsEnvironmentVariable = "REDSTAR_SUBAGENT_TOOLS";
 
     /// <summary>An agent-role A2A message with one text part.</summary>
     public static Message AgentMessage(string text, string? contextId = null, string? taskId = null) => new()
@@ -106,7 +118,8 @@ internal enum SubAgentUpdateKind
 }
 
 /// <summary>A classified streamed update.</summary>
-internal readonly record struct SubAgentUpdate(SubAgentUpdateKind Kind, string Text, string Status = SubAgentStatuses.Ok, bool Truncated = false)
+internal readonly record struct SubAgentUpdate(
+    SubAgentUpdateKind Kind, string Text, string Status = SubAgentStatuses.Ok, bool Truncated = false, SubAgentActivity? Activity = null)
 {
     /// <summary>
     /// Classifies an update from MAF's <c>A2AAgent</c> by the A2A event behind it (its
@@ -124,7 +137,7 @@ internal readonly record struct SubAgentUpdate(SubAgentUpdateKind Kind, string T
         var text = update.Text ?? "";
         return update.RawRepresentation switch
         {
-            TaskStatusUpdateEvent e => FromState(e.Status.State, StatusText(e.Status) ?? text, update),
+            TaskStatusUpdateEvent e => FromState(e.Status.State, StatusText(e.Status) ?? text, update) with { Activity = ReadActivity(e.Metadata) },
             TaskArtifactUpdateEvent => new(SubAgentUpdateKind.Content, text),
             Message => new(SubAgentUpdateKind.Final, text),
             AgentTask t => FromState(t.Status.State, t.Status.State == TaskState.Completed ? text : StatusText(t.Status) ?? text, update),
@@ -141,6 +154,11 @@ internal readonly record struct SubAgentUpdate(SubAgentUpdateKind Kind, string T
             SubAgentUpdateKind.Final, text.Length > 0 ? text : $"The agent needs more input ({state}).", SubAgentStatuses.InputRequired),
         _ => new(SubAgentUpdateKind.Final, text.Length > 0 ? text : $"The agent ended its task as {state}.", SubAgentStatuses.Error),
     };
+
+    /// <summary>The activity a RedStar worker attached to a status update (<see cref="SubAgentA2A.EventKey"/>), if any.</summary>
+    /// <remarks>Read from the raw event, like the status text: it doesn't depend on how MAF maps metadata.</remarks>
+    private static SubAgentActivity? ReadActivity(Dictionary<string, JsonElement>? metadata) =>
+        metadata?.TryGetValue(SubAgentA2A.EventKey, out var value) == true ? SubAgentActivity.FromElement(value) : null;
 
     private static string? StatusText(A2A.TaskStatus status) =>
         status.Message?.Parts is { Count: > 0 } parts ? string.Concat(parts.Select(p => p.Text)) : null;

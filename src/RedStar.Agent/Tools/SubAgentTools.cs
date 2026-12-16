@@ -38,7 +38,8 @@ internal sealed partial class SubAgentTools
     /// Runs one tool. Bad arguments come back as an error result (see <see cref="TapeTools.InvokeAsync"/>);
     /// cancellation propagates, so a cancelled turn kills the working sub-agents and stops.
     /// </summary>
-    public async Task<ToolOutcome> InvokeAsync(string name, ToolArguments args, CancellationToken cancellationToken)
+    /// <param name="callId">The tool call's id on the orchestrator's tape, which the sub-agents it starts are tied to.</param>
+    public async Task<ToolOutcome> InvokeAsync(string name, ToolArguments args, CancellationToken cancellationToken, string? callId = null)
     {
         switch (name)
         {
@@ -62,8 +63,9 @@ internal sealed partial class SubAgentTools
                         Agent = t.GetString("agent") ?? "",
                         Provider = t.GetString("provider") ?? "",
                         Model = t.GetString("model") ?? "",
+                        Tools = t.GetStringList("tools"),
                     }).ToList();
-                    var stage = await _pool.DelegateAsync(briefs, cancellationToken).ConfigureAwait(false);
+                    var stage = await _pool.DelegateAsync(briefs, cancellationToken, callId).ConfigureAwait(false);
                     return Replies(stage.Replies, stage.Evicted);
                 }
 
@@ -78,7 +80,7 @@ internal sealed partial class SubAgentTools
                             "'requests' is missing or empty. Call it like: {\"requests\":[{\"id\":\"sa1\",\"message\":\"...\"}]}.");
                     }
 
-                    var replies = await _pool.FollowUpAsync(requests, cancellationToken).ConfigureAwait(false);
+                    var replies = await _pool.FollowUpAsync(requests, cancellationToken, callId).ConfigureAwait(false);
                     return Replies(replies, []);
                 }
 
@@ -102,7 +104,9 @@ internal sealed partial class SubAgentTools
                         agent = i.Agent.Length > 0 ? i.Agent : null,
                         provider = i.Provider.Length > 0 ? i.Provider : null,
                         model = i.Model.Length > 0 ? i.Model : null,
+                        tools = i.Tools.Count > 0 ? i.Tools : null,
                     }),
+                    grantable_tools = _pool.Options.EffectiveGrantableTools,
                     providers = _pool.Options.EffectiveProviders,
                     external_agents = _pool.RemoteAgents.Count == 0
                         ? null
@@ -185,6 +189,7 @@ internal sealed partial class SubAgentTools
             "You choose what each sub-agent runs on: a local sub-agent needs 'provider' (one of " +
             $"{string.Join(", ", _pool.Options.EffectiveProviders)}) and 'model'; it never inherits yours" +
             (_pool.Options.Host.Length > 0 ? $" (you run on {_pool.Options.Host})" : "") + "." +
+            ToolsNote() +
             ExternalAgentsNote(),
             """
             {"type":"object","properties":{
@@ -196,7 +201,8 @@ internal sealed partial class SubAgentTools
                 "constraints":{"type":"array","items":{"type":"string"},"description":"Rules the work must respect."},
                 "agent":{"type":"string","description":"Name of an external agent to send this item to. Leave out for a new local sub-agent."},
                 "provider":{"type":"string","description":"The provider a local sub-agent runs on. Required for a local sub-agent; leave out for an external agent."},
-                "model":{"type":"string","description":"The model the sub-agent runs on. Required for a local sub-agent and for an external agent that takes a model (the tool description says which); leave out for any other external agent."}},
+                "model":{"type":"string","description":"The model the sub-agent runs on. Required for a local sub-agent and for an external agent that takes a model (the tool description says which); leave out for any other external agent."},
+                "tools":{"type":"array","items":{"type":"string"},"description":"Workspace tools a LOCAL sub-agent may use, fixed for its life; omit for none (it can then only reason and reply). Never for an external agent, which has its own tools."}},
                "required":["objective","context","output_contract"]}}},
              "required":["tasks"]}
             """),
@@ -227,6 +233,12 @@ internal sealed partial class SubAgentTools
             "plus the providers and external agents a task may use.",
             """{"type":"object","properties":{}}"""),
     ];
+
+    private string ToolsNote() =>
+        _pool.Options.EffectiveGrantableTools.Count == 0
+            ? ""
+            : $" Grant a local sub-agent the workspace tools its item needs in 'tools' ({string.Join(", ", _pool.Options.EffectiveGrantableTools)}): " +
+              "it gets those and nothing else, for its whole life. Web work (fetching pages, searching the web) belongs to an external agent such as Claude Code, not to local sub-agents.";
 
     private string ExternalAgentsNote() =>
         _pool.RemoteAgents.Count == 0

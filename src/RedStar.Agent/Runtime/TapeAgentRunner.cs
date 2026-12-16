@@ -84,7 +84,11 @@ internal sealed class TapeAgentRunner
             foreach (var call in response.Calls)
             {
                 observer.OnToolCall(call);
-                var outcome = await _tools.InvokeAsync(call.Name, ToDictionary(call.Arguments), cancellationToken).ConfigureAwait(false);
+                var current = call;
+                var outcome = await _tools.InvokeAsync(
+                        call.Name, ToDictionary(call.Arguments), cancellationToken,
+                        new ToolInvocation(call.Id, text => observer.OnToolProgress(current, text)))
+                    .ConfigureAwait(false);
                 observer.OnToolResult(call, outcome);
                 results.Add(new RecordedToolResult(call.Id, call.Name, outcome.Output, outcome.IsError));
             }

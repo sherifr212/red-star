@@ -96,6 +96,12 @@ internal sealed class TapeAgentOptions
     /// <summary>The built-in Claude Code sub-agent, offered when the <c>claude</c> CLI is found.</summary>
     public ClaudeCodeSubAgentOptions ClaudeCode { get; set; } = new();
 
+    /// <summary>The workspace tools (files and shell in the run's working directory).</summary>
+    public WorkspaceToolOptions Tools { get; set; } = new();
+
+    /// <summary>The per-run web UI of <c>redstar-agent ui</c>.</summary>
+    public AgentUiOptions Ui { get; set; } = new();
+
     public string ResolveTapeDirectory() =>
         !string.IsNullOrWhiteSpace(TapeDirectory)
             ? Environment.ExpandEnvironmentVariables(TapeDirectory)

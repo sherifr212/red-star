@@ -45,6 +45,16 @@ internal interface ISubAgentLauncher
 {
     /// <summary>Starts a sub-agent that records to <paramref name="tapeName"/>, on the task's provider and model, and connects to it.</summary>
     Task<ISubAgentConnection> LaunchAsync(string tapeName, string provider, string model, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Starts a sub-agent with the workspace tools its orchestrator grants it (fixed for its life). A launcher that
+    /// can't grant tools refuses any.
+    /// </summary>
+    Task<ISubAgentConnection> LaunchAsync(
+        string tapeName, string provider, string model, IReadOnlyList<string> tools, CancellationToken cancellationToken) =>
+        tools.Count == 0
+            ? LaunchAsync(tapeName, provider, model, cancellationToken)
+            : throw new InvalidOperationException("This launcher cannot grant workspace tools.");
 }
 
 /// <summary>
@@ -83,7 +93,11 @@ internal sealed class ProcessSubAgentLauncher(
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
-    public async Task<ISubAgentConnection> LaunchAsync(string tapeName, string provider, string model, CancellationToken cancellationToken)
+    public Task<ISubAgentConnection> LaunchAsync(string tapeName, string provider, string model, CancellationToken cancellationToken) =>
+        LaunchAsync(tapeName, provider, model, [], cancellationToken);
+
+    public async Task<ISubAgentConnection> LaunchAsync(
+        string tapeName, string provider, string model, IReadOnlyList<string> tools, CancellationToken cancellationToken)
     {
         var (processPath, entryAssemblyPath) = ResolveExecutable(executablePath);
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -95,6 +109,7 @@ internal sealed class ProcessSubAgentLauncher(
 
         startInfo.Environment["TapeAgent__Session"] = tapeName; // never overridable: one tape per child
         startInfo.Environment[SubAgentA2A.TokenEnvironmentVariable] = token;
+        startInfo.Environment[SubAgentA2A.ToolsEnvironmentVariable] = string.Join(",", tools); // never inherited: only what this spawn grants
         var process = Process.Start(startInfo) ?? throw new InvalidOperationException("The sub-agent process did not start.");
         var child = new ChildProcess(process);
         try

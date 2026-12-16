@@ -78,9 +78,9 @@ public sealed partial class ClaudeLiveTests
                     : ModelAnswer.Call("subagent_delegate", new { tasks = new[] { SecretTaskArguments() } })));
             var environment = Environment(model, AgentBuild.NewTempFolder("tapes"));
             environment["TapeAgent__ClaudeCode__Enabled"] = "true";
-            environment["TapeAgent__ClaudeCode__WorkingDirectory"] = folder;
 
-            var run = await AgentBuild.RunAsync(["-p", "What is the secret?"], environment, timeout: Generous);
+            // The run's directory is the workspace, and Claude Code works there by default: nothing to configure.
+            var run = await AgentBuild.RunAsync(["-p", "What is the secret?"], environment, timeout: Generous, workingDirectory: folder);
 
             Assert.True(run.ExitCode == 0, run.StandardError);
             Assert.Contains("Claude Code sub-agent: ", run.StandardError); // found on PATH, no configuration needed

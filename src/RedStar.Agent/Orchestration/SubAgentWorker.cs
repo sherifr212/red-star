@@ -19,9 +19,9 @@ internal sealed record SubAgentTurnResult(string Status, string Text, bool Trunc
 /// </summary>
 /// <remarks>
 /// <para>Only <see cref="RunResult.FinalText"/> -- the model's last answer of the turn -- ever leaves this process
-/// as a reply. The reasoning, tool calls and tool results the turn produced stay on the sub-agent's tape; while the
-/// turn runs, only one-line progress notes (step numbers, tool names) are sent, which the orchestrator shows to the
-/// user and uses as a liveness signal.</para>
+/// as a reply. While the turn runs, everything it does is streamed as activity (<see cref="ProgressObserver"/>):
+/// the orchestrator shows it to the user and uses it as a liveness signal, but never hands it to its model. The full
+/// tool arguments and results stay on the sub-agent's tape; the activity carries previews.</para>
 /// <para>The reply-size limit is enforced here as well as asked for in the prompt: an over-long reply gets one
 /// request to condense, and is then cut to the limit and flagged truncated, so the orchestrator's context can't be
 /// flooded by a sub-agent that ignores its contract. A turn that runs out of steps gets one request for a
@@ -183,19 +183,28 @@ internal sealed class SubAgentWorker : IAgentHandler
             .ConfigureAwait(false);
 
     /// <summary>
-    /// Turns run events into <c>working</c> status updates carrying a one-line note: the step number and the tools
-    /// being called -- never their arguments or results, which are the sub-agent's private working context.
+    /// Streams the turn to the orchestrator as <c>working</c> status updates: each carries one
+    /// <see cref="SubAgentActivity"/> in its <see cref="SubAgentA2A.EventKey"/> metadata (text and reasoning as they
+    /// stream, steps, tool calls with an argument preview, shell output, tool results with a preview), and a one-line
+    /// note in its message for step and tool markers.
     /// </summary>
     /// <remarks>
-    /// <see cref="IRunObserver"/> is synchronous, so notes go through an unbounded channel that one pump task writes
-    /// to the A2A event queue in order; the runner never blocks on the network. A failed write (the orchestrator went
-    /// away) ends the pump quietly: the turn's final write reports a dead connection anyway. While the turn runs, a
-    /// heartbeat adds an empty note every interval: a <c>working</c> status with no text, which restarts the
-    /// orchestrator's idle clock but isn't logged.
+    /// <para>The orchestrator shows these to the user (console, run UI) and uses them as a liveness signal; its model
+    /// never sees them. Only the contracted reply reaches the model.</para>
+    /// <para><see cref="IRunObserver"/> is synchronous, so updates go through an unbounded channel that one pump task
+    /// writes to the A2A event queue in order; the runner never blocks on the network. The pump merges consecutive
+    /// text, reasoning and tool-output pieces that are already waiting into one update, so a fast model doesn't turn
+    /// into one HTTP event per token. A failed write (the orchestrator went away) ends the pump quietly: the turn's
+    /// final write reports a dead connection anyway. While the turn runs, a heartbeat adds an empty update every
+    /// interval, which restarts the orchestrator's idle clock but isn't shown.</para>
     /// </remarks>
     internal sealed class ProgressObserver : IRunObserver
     {
-        private readonly Channel<string> _notes = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
+        private const int MaxMergedChars = 4000;
+
+        private readonly Channel<(string Note, SubAgentActivity? Activity)> _updates =
+            Channel.CreateUnbounded<(string Note, SubAgentActivity? Activity)>(new UnboundedChannelOptions { SingleReader = true });
+
         private readonly CancellationTokenSource _stopHeartbeat = new();
         private readonly Task _pump;
         private readonly Task _heartbeat;
@@ -206,9 +215,17 @@ internal sealed class SubAgentWorker : IAgentHandler
             {
                 try
                 {
-                    await foreach (var note in _notes.Reader.ReadAllAsync().ConfigureAwait(false))
+                    var reader = _updates.Reader;
+                    while (await reader.WaitToReadAsync().ConfigureAwait(false))
                     {
-                        await updater.StartWorkAsync(SubAgentA2A.AgentMessage(note, contextId, taskId)).ConfigureAwait(false);
+                        while (reader.TryRead(out var update))
+                        {
+                            update = Merge(update, reader);
+                            var metadata = update.Activity is { } activity
+                                ? new Dictionary<string, System.Text.Json.JsonElement> { [SubAgentA2A.EventKey] = activity.ToElement() }
+                                : null;
+                            await updater.StartWorkAsync(SubAgentA2A.AgentMessage(update.Note, contextId, taskId), metadata).ConfigureAwait(false);
+                        }
                     }
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or ChannelClosedException or OperationCanceledException)
@@ -222,7 +239,7 @@ internal sealed class SubAgentWorker : IAgentHandler
                 {
                     while (await timer.WaitForNextTickAsync(_stopHeartbeat.Token).ConfigureAwait(false))
                     {
-                        _notes.Writer.TryWrite("");
+                        _updates.Writer.TryWrite(("", null));
                     }
                 }
                 catch (OperationCanceledException)
@@ -231,25 +248,65 @@ internal sealed class SubAgentWorker : IAgentHandler
             });
         }
 
-        public void OnStepStarted(int step, TapeView view)
-        {
-            if (step > 1)
-            {
-                _notes.Writer.TryWrite($"step {step}");
-            }
-        }
+        public void OnStepStarted(int step, TapeView view) =>
+            Send(step > 1 ? $"step {step}" : "", new SubAgentActivity(SubAgentActivityTypes.Step, Step: step));
 
-        public void OnToolCall(RecordedToolCall call) => _notes.Writer.TryWrite($"→ {call.Name}");
+        public void OnReasoningDelta(string text) => Send("", new SubAgentActivity(SubAgentActivityTypes.Reasoning, text));
 
-        public void OnCompacted(TapeEntry anchor, int tokensBefore) => _notes.Writer.TryWrite($"compacted ~{tokensBefore} tokens");
+        public void OnTextDelta(string text) => Send("", new SubAgentActivity(SubAgentActivityTypes.Text, text));
+
+        public void OnToolCall(RecordedToolCall call) =>
+            Send(
+                $"→ {call.Name}",
+                new SubAgentActivity(SubAgentActivityTypes.ToolCall, SubAgentActivity.Preview(call.Arguments.GetRawText()), call.Id, call.Name));
+
+        public void OnToolProgress(RecordedToolCall call, string text) =>
+            Send("", new SubAgentActivity(SubAgentActivityTypes.ToolOutput, text, call.Id, call.Name));
+
+        public void OnToolResult(RecordedToolCall call, Tools.ToolOutcome outcome) =>
+            Send(
+                "",
+                new SubAgentActivity(SubAgentActivityTypes.ToolResult, SubAgentActivity.Preview(outcome.Output), call.Id, call.Name, outcome.IsError));
+
+        public void OnCompacted(TapeEntry anchor, int tokensBefore) =>
+            Send($"compacted ~{tokensBefore} tokens", new SubAgentActivity(SubAgentActivityTypes.Compacted, $"compacted ~{tokensBefore} tokens"));
 
         public async Task DrainAsync()
         {
             await _stopHeartbeat.CancelAsync().ConfigureAwait(false);
             await _heartbeat.ConfigureAwait(false);
             _stopHeartbeat.Dispose();
-            _notes.Writer.TryComplete();
+            _updates.Writer.TryComplete();
             await _pump.ConfigureAwait(false);
+        }
+
+        private void Send(string note, SubAgentActivity activity) => _updates.Writer.TryWrite((note, activity));
+
+        /// <summary>
+        /// <paramref name="first"/> with the streamed pieces of the same kind (and tool call) that are already queued
+        /// behind it appended, up to <see cref="MaxMergedChars"/>. Nothing waits: only what is already there merges.
+        /// </summary>
+        private static (string Note, SubAgentActivity? Activity) Merge(
+            (string Note, SubAgentActivity? Activity) first, ChannelReader<(string Note, SubAgentActivity? Activity)> reader)
+        {
+            if (first.Activity is not { Type: SubAgentActivityTypes.Text or SubAgentActivityTypes.Reasoning or SubAgentActivityTypes.ToolOutput } activity)
+            {
+                return first;
+            }
+
+            var text = new System.Text.StringBuilder(activity.Text);
+            while (text.Length < MaxMergedChars
+                   && reader.TryPeek(out var next)
+                   && next.Note.Length == 0
+                   && next.Activity is { } following
+                   && following.Type == activity.Type
+                   && following.ToolCallId == activity.ToolCallId
+                   && reader.TryRead(out _))
+            {
+                text.Append(following.Text);
+            }
+
+            return (first.Note, activity with { Text = text.ToString() });
         }
     }
 }

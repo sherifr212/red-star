@@ -46,9 +46,10 @@ internal static class AgentBuild
     };
 
     /// <summary>Runs the agent with <paramref name="arguments"/>, optional stdin lines, and the given environment.</summary>
+    /// <param name="workingDirectory">Where the agent runs, which is its workspace; null for the build folder.</param>
     public static async Task<AgentRun> RunAsync(
         IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string?> environment, IReadOnlyList<string>? stdinLines = null,
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null, string? workingDirectory = null)
     {
         var startInfo = new ProcessStartInfo(Executable)
         {
@@ -60,7 +61,7 @@ internal static class AgentBuild
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
             StandardInputEncoding = new UTF8Encoding(false),
-            WorkingDirectory = Path.GetDirectoryName(Executable)!,
+            WorkingDirectory = workingDirectory ?? Path.GetDirectoryName(Executable)!,
         };
         foreach (var argument in arguments)
         {

@@ -22,9 +22,10 @@ namespace RedStar.Agent.Orchestration;
 /// already has. To the pool it is an external agent: no tape, an id from the same sequence, the same brief, reply
 /// backstop and follow-ups.</para>
 /// <para><b>What comes back.</b> With partial messages on, Claude's text deltas include its narration between tool
-/// calls ("I'll read the file..."), so they are liveness only. The reply is the final <c>result</c> line's text:
-/// exactly Claude's last message. Each <c>tool_use</c> becomes a progress note (<c>→ Read</c>). A run that ends in a
-/// Claude error (budget, permissions, a CLI failure) fails only that turn: the session can still be resumed.</para>
+/// calls ("I'll read the file..."), so they are streamed to the orchestrator's observers as activity (the user sees
+/// them), never used as the reply. The reply is the final <c>result</c> line's text: exactly Claude's last message.
+/// Each <c>tool_use</c> becomes a progress note (<c>→ Read</c>) and a tool-call activity. A run that ends in a Claude
+/// error (budget, permissions, a CLI failure) fails only that turn: the session can still be resumed.</para>
 /// </remarks>
 internal sealed class ClaudeCodeAgentConnector : IRemoteAgentConnector
 {
@@ -161,8 +162,11 @@ internal sealed class ClaudeCodeAgentConnector : IRemoteAgentConnector
             return line switch
             {
                 { Result: { } result } => new(SubAgentUpdateKind.Final, result.ResultText ?? ""),
-                { ToolUseName: { Length: > 0 } tool } => new(SubAgentUpdateKind.Progress, "→ " + tool),
-                _ => new(SubAgentUpdateKind.Progress, ""), // narration and partial text: liveness only
+                { ToolUseName: { Length: > 0 } tool } => new(
+                    SubAgentUpdateKind.Progress, "→ " + tool, Activity: new SubAgentActivity(SubAgentActivityTypes.ToolCall, "", ToolName: tool)),
+                { TextDelta: { Length: > 0 } delta } => new(
+                    SubAgentUpdateKind.Progress, "", Activity: new SubAgentActivity(SubAgentActivityTypes.Text, delta)),
+                _ => new(SubAgentUpdateKind.Progress, ""), // anything else: liveness only
             };
         }
 

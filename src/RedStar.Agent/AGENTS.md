@@ -17,11 +17,12 @@ have a `TypeRegistrar`, for example). Duplicating that small glue is preferred t
 | `Tapes/` | `TapeEntry` (+ kinds, origins, event names, `AnchorState`), `ITapeStore`, `JsonlTapeStore`, `InMemoryTapeStore`, `TapeNames`, `Tape` (append helpers, handoff, correct, fork/merge), `TapeJson` |
 | `Context/` | `ViewAssembler` (`ViewOrigin`, `TapeView`), `TapeProjection` |
 | `Runtime/` | `TapeAgentRunner` (the loop), `TapeSession`, `ProviderAgentBuilder`, `AgentInstructions`, `IRunObserver` |
-| `Tools/` | `TapeTools` (model-callable tools as declarations), `SubAgentTools` (the orchestrator's `subagent_*` tools), `ToolArguments` |
-| `Orchestration/` | `SubAgentBrief`; `SubAgentA2A` (A2A conventions, `SubAgentStatuses`, `SubAgentUpdate.Classify`); `SubAgentWorker` (child side, an A2A `IAgentHandler`) and `SubAgentHost` (its loopback A2A endpoint); `SubAgentPool` (orchestrator side); `ProcessSubAgentLauncher` (`ISubAgentLauncher`, `ISubAgentConnection`); `RemoteAgentConnector` (external A2A agents); `ClaudeCodeAgentConnector` (the built-in Claude Code sub-agent) and `CompositeAgentConnector` |
+| `Tools/` | `TapeTools` (model-callable tools as declarations, `plan_update`, `ToolInvocation`), `SubAgentTools` (the orchestrator's `subagent_*` tools), `Workspace` (path confinement), `WorkspaceTools` (`fs_*`, `shell_run`), `ToolArguments` |
+| `Ui/` | `AgUiEventBridge` (run and sub-agent events to AG-UI), `AgUiTranscript` (tape to AG-UI messages), `AgUiHost` (the run's loopback AG-UI endpoint), `index.html` (the embedded page) |
+| `Orchestration/` | `SubAgentBrief`; `SubAgentActivity` (what sub-agents stream, `ISubAgentObserver`); `SubAgentA2A` (A2A conventions, `SubAgentStatuses`, `SubAgentUpdate.Classify`); `SubAgentWorker` (child side, an A2A `IAgentHandler`) and `SubAgentHost` (its loopback A2A endpoint); `SubAgentPool` (orchestrator side); `ProcessSubAgentLauncher` (`ISubAgentLauncher`, `ISubAgentConnection`); `RemoteAgentConnector` (external A2A agents); `ClaudeCodeAgentConnector` (the built-in Claude Code sub-agent) and `CompositeAgentConnector` |
 | `Terminal/` | `ConsoleRunObserver` (rendering), `ReplCommands` (`,help`, `,handoff`, `,fork`, ...) |
-| `Configuration/` | `AgentOptionsFactory`, `TapeAgentOptions`, `RemoteAgentOptions`, `ClaudeCodeSubAgentOptions` |
-| `Commands/` | `AgentCommand` (the default command), `AgentSettings`, `WorkerCommand` (hidden `worker`: a sub-agent process), `WorkerSettings` |
+| `Configuration/` | `AgentOptionsFactory`, `TapeAgentOptions`, `RemoteAgentOptions`, `ClaudeCodeSubAgentOptions`, `WorkspaceToolOptions`, `AgentUiOptions` |
+| `Commands/` | `AgentRun` (one run's setup, shared by the console and the UI), `AgentCommand` (the default command), `AgentSettings`, `UiCommand` (`ui`: a run with its own page), `WorkerCommand` (hidden `worker`: a sub-agent process), `WorkerSettings` |
 
 The folder is named `Terminal`, not `Console`: a `RedStar.Agent.Console` namespace would shadow `System.Console`.
 
@@ -65,8 +66,9 @@ These hold the design together. A change that breaks one is wrong even if the te
 
 ## Orchestrator and sub-agents
 
-With `TapeAgent:Orchestrate` on (the default) the agent is an **orchestrator**: it plans the user's request and
-delegates the work, never doing it itself (`AgentInstructions.Orchestrator`). Each work item goes to a
+With `TapeAgent:Orchestrate` on (the default) the agent is an **orchestrator**: it owns the plan (`plan_update`),
+delegates the substantial and parallel work, and uses its own workspace tools to plan, verify and take small direct
+steps (`AgentInstructions.Orchestrator`). Each work item goes to a
 **sub-agent**: a child process of the same executable running the hidden `worker` command, or an external A2A
 agent from configuration.
 
@@ -89,8 +91,10 @@ agent from configuration.
   since the agent runs its own model. `SubAgentPool.CheckModel` refuses a stage that breaks this before anything
   starts; a model that doesn't exist fails only its item, with the worker's own startup error.
 - **Process.** `ProcessSubAgentLauncher` starts `<exe> worker --agent <provider> --model <model>` with the
-  provider and model the task names. The tape name goes in `TapeAgent__Session` and a fresh random
-  token in `REDSTAR_SUBAGENT_TOKEN`; everything else comes from the same configuration and environment.
+  provider and model the task names. The tape name goes in `TapeAgent__Session`, a fresh random
+  token in `REDSTAR_SUBAGENT_TOKEN`, and the granted workspace tools in `REDSTAR_SUBAGENT_TOOLS` (always set, empty
+  for none, so a grant is never inherited); everything else comes from the same configuration and environment.
+  The child starts in the orchestrator's working directory, so its workspace is the same.
   - **Hosting.** The worker hosts its `SubAgentWorker` with `SubAgentHost`: Kestrel on loopback port 0, JSON-RPC
     at `/`, and the card at `/.well-known/agent-card.json`. Every request needs the bearer token.
   - **Endpoint handshake.** The worker then writes `redstar-a2a-endpoint <url>` as its only stdout line. The
@@ -127,9 +131,14 @@ agent from configuration.
     when every allowed host is loopback (MAF's http switch covers them all; `AllowsInsecureCardHosts`). `ApiKey` goes only into the `Authorization` header.
   - **HTTP clients.** Each agent and each child gets its own `HttpClient`, not a typed factory client, because
     each carries its own credentials and has no overall timeout.
-- **Progress is liveness, not content.** `SubAgentWorker.ProgressObserver` sends a note per step and per tool
-  name, never tool arguments or results, through a channel so the runner never blocks on the network. The pool
-  logs notes as `⇄` markers and never passes them to the orchestrator model. Each streamed update restarts the
+- **Activity is for the user, never the model.** `SubAgentWorker.ProgressObserver` streams everything a turn does
+  as `SubAgentActivity` (text and reasoning deltas, steps, tool calls with an argument preview, shell output, tool
+  results with a preview) in the `redstar.event` metadata of `working` status updates, plus a one-line note for
+  steps and tools. It goes through a channel so the runner never blocks on the network, and merges text pieces
+  already queued so a fast model isn't one HTTP event per token. Claude Code's text deltas and tool names map to
+  the same activity. The pool hands activity to its `ISubAgentObserver` (the run UI), attributed per sub-agent turn
+  (`SubAgentTurn.RunId`, `sa1.t2`) and the orchestrator's delegating call id, from the sub-agents' own tasks, so
+  observers must be thread-safe. Notes are logged as `⇄` markers. None of it reaches the orchestrator model. Each streamed update restarts the
   inactivity clock: `SubAgentIdleTimeoutSeconds` bounds silence, not total turn time, so a slow but working
   sub-agent is never cut off. Notes only go out per step and tool, so a worker also sends a **heartbeat** (an empty
   `working` status, never logged) every `SubAgentWorker.HeartbeatFor(idle)`, a third of the idle timeout and at
@@ -141,7 +150,9 @@ agent from configuration.
   30s (`AgentCommand.SubAgentOptions`). A sub-agent not reached by then fails its item, not the stage.
 - **The brief is the whole starting context.** `subagent_delegate` takes `objective`, `context`,
   `output_contract` (required: what to reply and in which format), `constraints`, `provider` and `model` (see
-  above), and optionally `agent` (an external agent's name). `SubAgentBrief.Render` turns
+  above), optionally `tools` (the workspace tools a local sub-agent gets, checked against
+  `SubAgentPoolOptions.GrantableTools` before anything starts; refused for an external agent), and optionally
+  `agent` (an external agent's name). `SubAgentBrief.Render` turns
   them into the sub-agent's first user message. Nothing from the orchestrator's tape is sent along.
 - **Only the contracted result comes back.** A reply carries `RunResult.FinalText` and nothing else: no
   reasoning, tool traffic or tape. `SubAgentReplyMaxChars` is enforced twice. The worker asks the model once to
@@ -173,11 +184,53 @@ agent from configuration.
   too, which matters after `,fork` changes the parent name. Every item's tape is picked and checked before the pool changes, so a
   stage refused on a tape name over the 120-char limit leaves no half-started sub-agents. An external agent takes
   only the id, so its name never has to be a valid tape name.
-- **One level deep.** `WorkerCommand` always runs `AgentRole.SubAgent` with tape tools only, whatever
-  `Orchestrate` says. A sub-agent never delegates further.
+- **One level deep.** `WorkerCommand` always runs `AgentRole.SubAgent` with tape tools plus the workspace tools
+  it was granted at spawn, whatever `Orchestrate` says. A sub-agent never delegates further and never gets more
+  tools than its grant.
 - **Recorded as ordinary tool calls.** Delegations, follow-ups and replies sit on the orchestrator's tape as
   `subagent_*` tool call/result pairs. `TapeTools` dispatches them to `SubAgentTools`, so the runner loop is
   unchanged.
+
+## Workspace tools
+
+`WorkspaceTools` offers `fs_list`, `fs_read`, `fs_search`, `fs_write`, `fs_edit` and `shell_run`, declared and
+dispatched through `TapeTools` like every other tool, so the runner loop is unchanged.
+
+- **Confinement.** `Workspace` resolves every path against the root (the process's current directory) and refuses
+  one that leads outside it, one that passes through a link or junction (`ReparsePoint`), and a write under
+  `.git`. `shell_run` runs with the workspace as its working directory and an environment without `RedStar__*`
+  and `REDSTAR_*`; a command itself is not sandboxed, and the docs say so.
+- **Grants.** The parent gets every tool in `TapeAgent:Tools:Available` (all when empty, `AgentCommand.AvailableTools`).
+  A local sub-agent gets exactly what its task grants, fixed at spawn. Claude Code gets no grant (its own
+  `AllowedTools` apply) but must work inside the workspace: `AgentCommand.ClaudeCode` refuses a
+  `WorkingDirectory` outside it.
+- **No web tools**, by design: web work goes to Claude Code.
+- **Approvals are bypassed** for now (every call runs). Per-call approval and policies are future work; when they
+  come, an approval is an AG-UI interrupt on the run page.
+- **Stale-write protection.** `fs_write` replaces and `fs_edit` changes only a file read (by that agent) since it
+  last changed (a SHA-256 of the content).
+- **Live output.** `TapeTools.InvokeAsync` takes a `ToolInvocation` (the call id, and a progress callback the
+  runner wires to `IRunObserver.OnToolProgress`); `shell_run` streams lines through it.
+
+## Run UI (`redstar-agent ui`)
+
+One run of the agent with its own page, `UiCommand` over `AgentRun`:
+
+- **Host.** `AgUiHost`: Kestrel on loopback (`TapeAgent:Ui:Port`), a random per-run bearer token on every `/api`
+  route (the page gets it from the URL fragment), a strict CSP on the page, which renders all text with
+  `textContent`. `POST /api/run` takes an AG-UI `RunAgentInput` and answers with server-sent events
+  (`AGUI.Formatting`); `GET /api/state` is the state and the tape as messages; `POST /api/cancel` cancels the turn.
+- **The tape is the history.** Only the last message of a `RunAgentInput` is used, and it must be a user message;
+  the thread id is the tape name. Each run opens with `MESSAGES_SNAPSHOT` (`AgUiTranscript`, from the tape) and a
+  `STATE_SNAPSHOT` (plan, sub-agents, workspace). One turn at a time (409). A turn belongs to the run, not the
+  request: closing the page doesn't cancel it.
+- **Nesting.** `AgUiEventBridge` is both the runner's `IRunObserver` and the pool's `ISubAgentObserver`. Parent
+  events carry no `subagentRunId`; each sub-agent turn is `SUBAGENT_STARTED` (with `parentToolCallId`), its brief,
+  everything it streams with its run id, and `SUBAGENT_FINISHED`/`SUBAGENT_ERROR`. Sub-agent tool call ids are
+  prefixed with the run id. One lock orders all events. Events reach only the current run's stream.
+- **Packages.** `AGUI.Abstractions` and `AGUI.Formatting` (stable 1.x), not MAF's `Microsoft.Agents.AI.Hosting.AGUI.AspNetCore`
+  (prerelease, and it owns chat history). `AGUIContent` is a C# union this language version can't take apart, so
+  `AgUiTranscript.TextOf` reads a user message's text from its JSON.
 
 ## A2A packages
 
@@ -199,8 +252,8 @@ agent from configuration.
 ## Command line vs configuration
 
 **The command line sets only the provider and its model.** `AgentSettings` has `--agent`, `-m|--model`, and
-`-p|--prompt` (the turn's input, not configuration), and nothing else. The hidden `worker` command takes only
-`--agent` and `--model` too. Endpoints, keys, thinking and sampling, and every `TapeAgent:*` setting are
+`-p|--prompt` (the turn's input, not configuration), and nothing else. The `ui` command and the hidden `worker`
+command take only `--agent` and `--model` too. Endpoints, keys, thinking and sampling, and every `TapeAgent:*` setting are
 configuration-only by design. Don't add flags for them; that was an explicit decision.
 
 `AgentOptionsFactory.Build`:
@@ -223,16 +276,19 @@ configuration-only by design. Don't add flags for them; that was an explicit dec
 - `Orchestrate` (true), `MaxSubAgents` (4), `SubAgentReplyMaxChars` (6000), `SubAgentIdleTimeoutSeconds` (300),
   `RemoteAgents` (`[]`; items `Name`, `Url`, `Description`, `ApiKey`, `AllowedHosts`).
 - `ClaudeCode` (`Enabled` true, `Name` `claude-code`, `Description`, `AllowedTools` (empty = read-only),
-  `PermissionMode`, `WorkingDirectory` (empty = current directory), `MaxBudgetUsd`). There is deliberately no
-  model key: the orchestrator names the model per task. The CLI itself comes from `RedStar:Agents:ClaudeCode`,
+  `PermissionMode`, `WorkingDirectory` (empty = current directory; must be inside it), `MaxBudgetUsd`). There is
+  deliberately no model key: the orchestrator names the model per task.
+- `Tools` (`Available` (`[]` = all), `Shell`, `ShellTimeoutSeconds` (120), `MaxOutputChars` (12000)) and `Ui`
+  (`Port` (0 = free), `OpenBrowser` (true)). The CLI itself comes from `RedStar:Agents:ClaudeCode`,
   the section the `redstar` CLI uses; the agent's template carries it too.
 
 Config files: `appsettings.json` is the tracked template. `appsettings.local.sample.json` is the tracked,
 commented reference that users copy to the git-ignored `appsettings.local.json`. **When a key changes, update
 the template and the sample (and your own local file).** A test checks that both tracked files parse and list
 every supported provider, `TapeAgent:DefaultProvider` and the orchestration keys (`RemoteAgents` must be an array,
-empty in both), and the `TapeAgent:ClaudeCode` and `RedStar:Agents:ClaudeCode` sections (`AllowedTools` empty in
-both: configuration merges arrays by index, so a list in the template would mix with a user's).
+empty in both), and the `TapeAgent:ClaudeCode`, `RedStar:Agents:ClaudeCode`, `TapeAgent:Tools` and `TapeAgent:Ui`
+sections (`AllowedTools` and `Tools:Available` empty in both: configuration merges arrays by index, so a list in
+the template would mix with a user's).
 
 ## Providers (`ProviderAgentBuilder`)
 

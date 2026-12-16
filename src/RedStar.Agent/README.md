@@ -3,7 +3,9 @@
 A console agent built on [tape.systems](https://tape.systems/)' "tape + anchor + handoff" model of context.
 It uses `RedStar.Base`'s provider factories for the model and keeps its own state on a **tape**.
 By default it works as an **orchestrator**: it plans your request and delegates the work to sub-agent processes
-(see [Orchestrator and sub-agents](#orchestrator-and-sub-agents)).
+(see [Orchestrator and sub-agents](#orchestrator-and-sub-agents)). It and its sub-agents work on the files of the
+directory you start it in, with a small set of [workspace tools](#workspace-tools), and `redstar-agent ui` gives a
+run its own [web page](#a-web-page-per-run).
 
 - Runs on **Google AI (Gemini)** by default, or on the provider set in `TapeAgent:DefaultProvider`.
 - `--agent LMStudio`, `--agent OpenRouter` or `--agent Kilo` switches providers for one run. Future providers will be chosen the same way.
@@ -38,9 +40,12 @@ Model tools: `tape_handoff`, `tape_search`, `tape_read`, `tape_anchors`, `tape_r
 
 ## Orchestrator and sub-agents
 
-With `TapeAgent:Orchestrate` on (the default), the agent you talk to never does the work itself:
+With `TapeAgent:Orchestrate` on (the default), the agent you talk to owns the plan and drives it to completion. It
+delegates the substantial work and anything that can run in parallel, and uses its own workspace tools to plan, to
+check results and for small direct steps:
 
-1. It plans the request into work items, as far as it can see at that moment, and re-plans as results arrive.
+1. It plans the request into work items, as far as it can see at that moment, records them with `plan_update` (the
+   run's page shows the plan), and re-plans as results arrive.
 2. It delegates them with `subagent_delegate`. Each work item starts a **sub-agent**: the same executable, run as
    a child process (`redstar-agent worker`), recording to its own tape (`<session>__sub__<n>`), on the
    `provider` and `model` the orchestrator names for that item: it picks them per item (a strong model for hard
@@ -49,8 +54,10 @@ With `TapeAgent:Orchestrate` on (the default), the agent you talk to never does 
    instead go to **Claude Code** (see [Claude Code as a sub-agent](#claude-code-as-a-sub-agent)) or to an
    **external A2A agent** you configured in `TapeAgent:RemoteAgents` (see [Sub-agents speak A2A](#sub-agents-speak-a2a)).
 3. The orchestrator writes each sub-agent's starting context, its brief: an `objective`, the `context` it needs
-   and nothing more, optional `constraints`, and an `output_contract` that says exactly what to reply and in
-   which format. The sub-agent sees only that brief, never the orchestrator's conversation.
+   and nothing more, optional `constraints`, an `output_contract` that says exactly what to reply and in
+   which format, and the workspace `tools` a local sub-agent may use. The sub-agent sees only that brief, never
+   the orchestrator's conversation, and has exactly the tools it was granted, for its whole life (none when the
+   task names none). Claude Code and external agents bring their own tools and are granted none.
 4. A sub-agent's reply is only its final answer, written to the contract. Its reasoning, tool calls and working
    context stay on its own tape. Replies are capped at `SubAgentReplyMaxChars`: an over-long reply is condensed
    on request, then cut.
@@ -58,8 +65,10 @@ With `TapeAgent:Orchestrate` on (the default), the agent you talk to never does 
    that question, from its own context) or end it with `subagent_close`. At most `MaxSubAgents` may be alive at
    once, external agents included; when more are needed, the least recently used idle ones are closed to make room. A sub-agent that runs
    out of steps is asked for a best-effort partial reply.
-6. While a sub-agent works it sends progress notes (each step, and each tool it calls), shown as `⇄` lines, plus a
-   silent heartbeat, so a long model call doesn't count as silence. One that
+6. While a sub-agent works it streams what it does (its text and reasoning as they are written, each step, each
+   tool call with its arguments, shell output, each result) to the orchestrator, which shows it to you, never to
+   its model: `⇄` lines in the console, live nested panels on the run's page. A silent heartbeat keeps a long
+   model call from counting as silence. One that
    stays silent for `SubAgentIdleTimeoutSeconds`, or crashes, is killed and reported as failed (an external agent is asked to cancel
    its task instead), and the rest of the stage carries on. The same goes for one that can't be started or reached within that time (at least two
    minutes).
@@ -107,6 +116,47 @@ Claude `model` (`sonnet`, `opus`, `haiku`, `fable` or a full id). Nothing to con
 - Authentication is the CLI's own (`claude auth login`), or an API key with `RedStar:Agents:ClaudeCode:AuthMode`
   set to `ApiKey`.
 
+## Workspace tools
+
+The **workspace** is the directory `redstar-agent` was started in, and everything nested in it. The agent's
+workspace tools reach nothing outside it, and every sub-agent, Claude Code included, works in it too.
+
+| Tool | Does |
+| --- | --- |
+| `fs_list` | lists a directory (optionally recursive, with a name pattern) |
+| `fs_read` | reads a text file with line numbers (a range of it, for big files) |
+| `fs_search` | searches file contents with a regular expression |
+| `fs_write` | creates a file; replacing one needs `overwrite` and a read of the file since it last changed |
+| `fs_edit` | replaces one exact, unique piece of a file (or every match) that was read since it last changed |
+| `shell_run` | runs a command in the workspace (pwsh or powershell on Windows, bash elsewhere), output streamed, with a timeout |
+
+- Paths are relative to the workspace. A path that leads outside it, through `..`, an absolute path or a link
+  (symlink or junction), is refused. Files under `.git` can be read but never changed.
+- The orchestrator has every tool in `TapeAgent:Tools:Available` (all of them when the list is empty) and grants
+  each local sub-agent the ones its task needs.
+- There are no web tools. Work that needs the web goes to Claude Code.
+- **No approvals yet.** Tools run without asking (a bypass mode); per-tool approvals and policies are planned. Run
+  the agent only in a directory you are happy for it to change, and note that `shell_run` runs real commands:
+  confinement covers the file tools' paths, while a shell command can reach whatever your account can. The
+  command's environment has no RedStar settings (`RedStar__*`, `REDSTAR_*`), so it never sees your keys.
+- Claude Code reads and writes through its own tools, read-only by default; its `WorkingDirectory` must be inside
+  the workspace.
+
+## A web page per run
+
+`redstar-agent ui` starts one run (same provider flags, same configuration) with its own page in your browser:
+
+- the conversation, as recorded on the tape, and every tool call with its arguments, live output and result;
+- each sub-agent nested under the `subagent_delegate` call that started it, with the brief it was given, its
+  steps, text, reasoning and tool calls, streaming live, several side by side when they run in parallel;
+- the plan and the sub-agents' states, kept current.
+
+The page belongs to that run only: it is served on a loopback port (`TapeAgent:Ui:Port`, a free one by default)
+and needs the run's own token, which is in the address the run prints and opens. The tape stays the only history:
+the page sends just your new message, and shows what the tape records. It speaks the
+[AG-UI protocol](https://docs.ag-ui.com/) (`POST /api/run`, server-sent events), so another AG-UI client can drive
+the run too. One turn runs at a time; Cancel stops it, and Ctrl+C in the console stops the run and its sub-agents.
+
 ## Usage
 
 ```
@@ -115,7 +165,11 @@ dotnet run --project RedStar.Agent --                                         # 
 dotnet run --project RedStar.Agent -- --agent LMStudio -m qwen3-8b            # LM Studio
 dotnet run --project RedStar.Agent -- --agent OpenRouter -m openai/gpt-4o-mini # OpenRouter
 dotnet run --project RedStar.Agent -- --agent Kilo -p "hello"                 # Kilo gateway (kilo-auto/free, no key needed)
+dotnet run --project RedStar.Agent -- ui --agent Kilo                         # the same, with its own web page
 ```
+
+Kilo takes either an API key or a personal access token in `RedStar:Agents:Kilo:ApiKey` (both are sent as a
+bearer token).
 
 Solution: `src/RedStar.Agent.slnx` holds only the agent, `RedStar.Base` and the agent tests (`dotnet build`/`dotnet test` it from `src/`); `src/RedStar.slnx` still holds everything.
 
@@ -128,7 +182,7 @@ Config is layered `appsettings.json` → `appsettings.local.json` → environmen
 
 - **Providers.** `RedStar:Agents:GoogleAI:*`, `RedStar:Agents:LMStudio:*`, `RedStar:Agents:OpenRouter:*` and `RedStar:Agents:Kilo:*` are the same sections and keys `redstar` reads. Endpoints, API keys, thinking effort, sampling and hosted tools are all set there.
 - **Provider choice.** `--agent` wins; without it, `TapeAgent:DefaultProvider` (`GoogleAI`, `LMStudio`, `OpenRouter` or `Kilo`) picks the provider; when that is empty too, GoogleAI. An unsupported value in either place is an error, not a silent fallback. `RedStar:Agent` (the CLI's key) is ignored. `--model` overrides the chosen provider's `DefaultModel`.
-- **Tape.** The `TapeAgent:*` section holds `DefaultProvider`, `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery`, `SystemPrompt`, `ShowReasoning`, `Ephemeral`, and the orchestration keys `Orchestrate`, `MaxSubAgents`, `SubAgentReplyMaxChars`, `SubAgentIdleTimeoutSeconds`, `RemoteAgents` and `ClaudeCode` (the built-in Claude Code sub-agent) (external A2A agents: `Name`, `Url`, `Description`, `ApiKey`, `AllowedHosts`).
+- **Tape.** The `TapeAgent:*` section holds `DefaultProvider`, `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery`, `SystemPrompt`, `ShowReasoning`, `Ephemeral`, and the orchestration keys `Orchestrate`, `MaxSubAgents`, `SubAgentReplyMaxChars`, `SubAgentIdleTimeoutSeconds`, `RemoteAgents` (external A2A agents: `Name`, `Url`, `Description`, `ApiKey`, `AllowedHosts`) and `ClaudeCode` (the built-in Claude Code sub-agent), the workspace tools' `Tools` (`Available`, `Shell`, `ShellTimeoutSeconds`, `MaxOutputChars`), and the run page's `Ui` (`Port`, `OpenBrowser`).
 
 [`appsettings.local.sample.json`](appsettings.local.sample.json) is a commented reference copy of every setting: copy it to `appsettings.local.json` and fill in your values. `appsettings.local.json` is git-ignored (every `*.local.json` is, in `src/` and `build/`), so your keys stay on your machine. API keys can also come from the `RedStar__Agents__<Provider>__ApiKey` environment variables.
 
