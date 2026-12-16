@@ -1,9 +1,7 @@
-using System.Diagnostics;
 using System.Net;
 
 using RedStar.Base;
 using RedStar.Base.ModelListing;
-using RedStar.Base.Telemetry;
 using RedStar.UnitTest.Fakes;
 
 namespace RedStar.UnitTest;
@@ -63,19 +61,12 @@ public class ModelsClientTests
         var options = WithBaseUrlAndApiKey("http://example.test/v1", "");
         var client = new ModelsClient(new HttpClient(handler), options);
 
-        Activity? capturedActivity = null;
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = source => source.Name == RedStarTelemetry.ServiceName,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = activity => capturedActivity = activity,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var capture = new ActivityCapture();
 
         await client.ListAsync();
 
-        Assert.NotNull(capturedActivity);
-        Assert.Equal(2, capturedActivity!.GetTagItem("models.count"));
+        var capturedActivity = Assert.Single(capture.Stopped);
+        Assert.Equal(2, capturedActivity.GetTagItem("models.count"));
         Assert.Equal("model-a, model-b", capturedActivity.GetTagItem("models.ids"));
         Assert.Equal("model-a", capturedActivity.GetTagItem("models.loaded_ids"));
     }

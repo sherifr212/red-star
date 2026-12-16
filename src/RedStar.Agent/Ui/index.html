@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RedStar agent run</title>
+<style>
+  :root {
+    --bg: #f7f7f8; --panel: #ffffff; --ink: #1d1d22; --muted: #6b6b76; --line: #e3e3e8;
+    --accent: #b3261e; --ok: #1f7a4a; --warn: #9a6700; --err: #b3261e; --code: #f1f1f4;
+    --sub: #f4f6fb; --subline: #c9d3ea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141417; --panel: #1c1c21; --ink: #e8e8ec; --muted: #9a9aa6; --line: #2e2e36;
+      --accent: #ff7b72; --ok: #4cc38a; --warn: #e3b341; --err: #ff7b72; --code: #24242b;
+      --sub: #1a1f2b; --subline: #34405c; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink);
+    height: 100vh; display: grid; grid-template-rows: auto 1fr auto; }
+  header { padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); display: flex; gap: 16px;
+    align-items: baseline; flex-wrap: wrap; }
+  header b { color: var(--accent); }
+  header .meta { color: var(--muted); font-size: 12px; }
+  main { display: grid; grid-template-columns: 1fr 320px; min-height: 0; }
+  #log { overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  aside { border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; padding: 12px 14px; }
+  aside h3 { margin: 12px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  footer { border-top: 1px solid var(--line); background: var(--panel); padding: 10px 16px; display: flex; gap: 8px; }
+  textarea { flex: 1; resize: vertical; min-height: 44px; max-height: 40vh; font: inherit; padding: 8px; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  button { font: inherit; border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .msg { padding: 8px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); white-space: pre-wrap; word-wrap: break-word; }
+  .msg.user { background: var(--code); align-self: flex-end; max-width: 80%; }
+  .msg .who { font-size: 11px; color: var(--muted); margin-bottom: 2px; white-space: normal; }
+  .reasoning { color: var(--muted); font-style: italic; white-space: pre-wrap; font-size: 13px; border-left: 2px solid var(--line); padding-left: 8px; }
+  details.tool { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; }
+  details.tool > summary { cursor: pointer; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  details.tool .status { margin-left: 6px; font-size: 12px; }
+  .status.running { color: var(--warn); } .status.ok { color: var(--ok); } .status.error { color: var(--err); }
+  pre { background: var(--code); padding: 6px 8px; border-radius: 6px; overflow-x: auto; max-height: 320px; overflow-y: auto;
+    white-space: pre-wrap; word-break: break-word; font: 12px/1.4 ui-monospace, Consolas, monospace; margin: 6px 0; }
+  .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .subagents { display: grid; gap: 8px; margin: 6px 0; }
+  .subagent { background: var(--sub); border: 1px solid var(--subline); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .subagent > .head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .subagent > .head .name { font-weight: 600; }
+  .subagent > .head .where { color: var(--muted); font-size: 12px; }
+  .subagent .body { display: flex; flex-direction: column; gap: 6px; max-height: 480px; overflow-y: auto; }
+  .step { font-size: 11px; color: var(--muted); }
+  .note { font-size: 12px; color: var(--muted); }
+  .error { color: var(--err); }
+  .plan li { margin: 3px 0; list-style: none; }
+  .plan ul { padding-left: 0; margin: 0; }
+  .plan .st { display: inline-block; width: 1.4em; }
+  .agent-row { font-size: 13px; margin: 4px 0; }
+  .agent-row .state { font-size: 11px; color: var(--muted); }
+  .muted { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div><b>RedStar</b> run</div>
+  <div class="meta" id="meta">connecting...</div>
+  <div style="flex:1"></div>
+  <div class="meta" id="status"></div>
+</header>
+<main>
+  <section id="log" aria-live="polite"></section>
+  <aside>
+    <h3>Plan</h3>
+    <div class="plan" id="plan"><span class="muted">no plan yet</span></div>
+    <h3>Sub-agents</h3>
+    <div id="agents"><span class="muted">none</span></div>
+    <h3>Workspace</h3>
+    <div id="workspace" class="muted"></div>
+  </aside>
+</main>
+<footer>
+  <textarea id="input" placeholder="Ask the agent... (Ctrl+Enter to send)"></textarea>
+  <button id="send" class="primary">Send</button>
+  <button id="cancel" disabled>Cancel</button>
+</footer>
+<script>
+"use strict";
+// Every piece of text from the agent, its tools or its sub-agents is put on the page with textContent only.
+const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+history.replaceState(null, "", location.pathname); // keep the token out of the visible address and history
+const auth = { "Authorization": "Bearer " + token };
+const $ = id => document.getElementById(id);
+const log = $("log");
+let threadId = "", busy = false;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = text;
+  return e;
+}
+function stick(container) {
+  const near = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+  return () => { if (near) container.scrollTop = container.scrollHeight; };
+}
+function pretty(text) {
+  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+}
+
+// ---- streams: the parent (key "") and one per sub-agent turn (its subagentRunId) ----
+const streams = new Map();     // key -> { body, texts: Map, reasoning: Map }
+const tools = new Map();       // toolCallId -> { details, status, args, output, result, subs }
+const subagents = new Map();   // subagentRunId -> stream
+
+function parentStream() {
+  if (!streams.has("")) streams.set("", { body: log, texts: new Map(), reasoning: new Map() });
+  return streams.get("");
+}
+function streamOf(ev) { return ev.subagentRunId ? (subagents.get(ev.subagentRunId) || parentStream()) : parentStream(); }
+
+function addMessage(stream, role, text, who) {
+  const box = el("div", "msg " + role);
+  if (who) box.appendChild(el("div", "who", who));
+  const body = el("span", null, text || "");
+  box.appendChild(body);
+  stream.body.appendChild(box);
+  return body;
+}
+
+function addTool(stream, id, name, args) {
+  const d = el("details", "tool");
+  const s = el("summary");
+  s.appendChild(el("span", null, "→ " + name));
+  const status = el("span", "status running", "running");
+  s.appendChild(status);
+  d.appendChild(s);
+  const argsLabel = el("div", "label", "arguments");
+  const argsPre = el("pre", null, pretty(args || ""));
+  d.append(argsLabel, argsPre);
+  const output = el("pre"); output.hidden = true;
+  const result = el("pre"); result.hidden = true;
+  const subs = el("div", "subagents");
+  d.append(output, result);
+  stream.body.appendChild(d);
+  stream.body.appendChild(subs);
+  const t = { details: d, status, argsPre, output, result, subs };
+  tools.set(id, t);
+  return t;
+}
+
+function closeTool(id, content, isError) {
+  const t = tools.get(id);
+  if (!t) return;
+  t.status.className = "status " + (isError ? "error" : "ok");
+  t.status.textContent = isError ? "error" : "done";
+  t.result.hidden = false;
+  t.result.textContent = content;
+}
+
+function handle(ev) {
+  const keep = stick(log);
+  const s = streamOf(ev);
+  switch (ev.type) {
+    case "RUN_STARTED": threadId = ev.threadId; break;
+    case "MESSAGES_SNAPSHOT": renderSnapshot(ev.messages || []); break;
+    case "STATE_SNAPSHOT": renderState(ev.snapshot); break;
+    case "TEXT_MESSAGE_START": {
+      const who = ev.role === "user" ? (ev.name || (ev.subagentRunId ? "orchestrator" : "you")) : (ev.subagentRunId ? "sub-agent" : "agent");
+      s.texts.set(ev.messageId, addMessage(s, ev.role === "user" ? "user" : "assistant", "", who));
+      break;
+    }
+    case "TEXT_MESSAGE_CONTENT": { const t = s.texts.get(ev.messageId); if (t) t.textContent += ev.delta; break; }
+    case "TEXT_MESSAGE_END": s.texts.delete(ev.messageId); break;
+    case "REASONING_MESSAGE_START": { const r = el("div", "reasoning"); s.body.appendChild(r); s.reasoning.set(ev.messageId, r); break; }
+    case "REASONING_MESSAGE_CONTENT": { const r = s.reasoning.get(ev.messageId); if (r) r.textContent += ev.delta; break; }
+    case "REASONING_MESSAGE_END": s.reasoning.delete(ev.messageId); break;
+    case "STEP_STARTED": if (ev.subagentRunId) s.body.appendChild(el("div", "step", ev.stepName)); break;
+    case "TOOL_CALL_START": addTool(s, ev.toolCallId, ev.toolCallName, ""); break;
+    case "TOOL_CALL_ARGS": { const t = tools.get(ev.toolCallId); if (t) t.argsPre.textContent = pretty((t.rawArgs = (t.rawArgs || "") + ev.delta)); break; }
+    case "TOOL_CALL_RESULT": closeTool(ev.toolCallId, typeof ev.content === "string" ? ev.content : JSON.stringify(ev.content), false); break;
+    case "SUBAGENT_STARTED": startSubagent(ev); break;
+    case "SUBAGENT_FINISHED": finishSubagent(ev.subagentRunId, ev.result, false); break;
+    case "SUBAGENT_ERROR": finishSubagent(ev.subagentRunId, { status: ev.code, output: ev.message }, true); break;
+    case "CUSTOM": custom(s, ev); break;
+    case "RUN_FINISHED": setBusy(false, ev.outcome && ev.outcome.type === "cancelled" ? "cancelled" : "done"); break;
+    case "RUN_ERROR": s.body.appendChild(el("div", "msg error", "Run failed: " + ev.message)); setBusy(false, "error"); break;
+  }
+  keep();
+}
+
+function custom(s, ev) {
+  const v = ev.value || {};
+  switch (ev.name) {
+    case "redstar.tool_output": {
+      const t = tools.get(v.toolCallId);
+      if (t) { t.output.hidden = false; t.output.textContent += v.text; t.output.scrollTop = t.output.scrollHeight; }
+      break;
+    }
+    case "redstar.tool_error": { const t = tools.get(v.toolCallId); if (t) { t.status.className = "status error"; t.status.textContent = "error"; } break; }
+    case "redstar.compacted": case "redstar.note": s.body.appendChild(el("div", "note", v.text)); break;
+  }
+}
+
+function startSubagent(ev) {
+  const meta = ev.metadata || {};
+  const parent = ev.parentToolCallId && tools.get(ev.parentToolCallId);
+  const card = el("div", "subagent");
+  const head = el("div", "head");
+  head.appendChild(el("span", "name", ev.name + (meta.turn > 1 ? "  (follow-up " + (meta.turn - 1) + ")" : "")));
+  head.appendChild(el("span", "where", (meta.runsOn || "") + (meta.tools && meta.tools.length ? " · tools: " + meta.tools.join(", ") : "")));
+  const status = el("span", "status running", "working");
+  head.appendChild(status);
+  card.appendChild(head);
+  const body = el("div", "body");
+  card.appendChild(body);
+  (parent ? parent.subs : log).appendChild(card);
+  if (parent) parent.details.open = true;
+  subagents.set(ev.subagentRunId, { body, texts: new Map(), reasoning: new Map(), status, card });
+}
+
+function finishSubagent(runId, result, isError) {
+  const s = subagents.get(runId);
+  if (!s) return;
+  const r = result || {};
+  const failed = isError || r.status === "error";
+  s.status.className = "status " + (failed ? "error" : "ok");
+  s.status.textContent = r.status || (failed ? "error" : "ok");
+  // A local sub-agent streams its reply as text before it finishes: show it once.
+  const last = [...s.body.querySelectorAll(".msg.assistant > span")].pop();
+  if (!failed && !r.truncated && last && last.textContent.trim() === (r.output || "").trim()) return;
+  const box = el("div", "msg" + (failed ? " error" : ""));
+  box.appendChild(el("div", "who", "reply" + (r.truncated ? " (truncated)" : "")));
+  box.appendChild(el("span", null, r.output || ""));
+  s.body.appendChild(box);
+}
+
+function renderSnapshot(messages) {
+  log.replaceChildren();
+  streams.clear(); tools.clear(); subagents.clear();
+  const p = parentStream();
+  for (const m of messages) {
+    if (m.role === "user") addMessage(p, "user", typeof m.content === "string" ? m.content
+      : (m.content || []).filter(c => c.type === "text").map(c => c.text).join("\n"), "you");
+    else if (m.role === "assistant") {
+      if (m.content) addMessage(p, "assistant", m.content, "agent");
+      for (const c of m.toolCalls || []) addTool(p, c.id, c.function.name, c.function.arguments);
+    } else if (m.role === "tool") closeTool(m.toolCallId, typeof m.content === "string" ? m.content : JSON.stringify(m.content), !!m.error);
+  }
+  log.scrollTop = log.scrollHeight;
+}
+
+const marks = { pending: "○", in_progress: "◐", done: "●", failed: "✕", blocked: "■" };
+function renderState(st) {
+  if (!st) return;
+  threadId = st.threadId || threadId;
+  $("meta").textContent = `${st.provider} · thread ${st.threadId} · approvals: ${st.approvals}`;
+  const plan = $("plan");
+  plan.replaceChildren();
+  if (st.plan && st.plan.length) {
+    const ul = el("ul");
+    for (const item of st.plan) {
+      const li = el("li");
+      li.appendChild(el("span", "st", marks[item.status] || "?"));
+      li.appendChild(el("span", null, item.title));
+      if (item.assignee) li.appendChild(el("span", "muted", "  · " + item.assignee));
+      if (item.note) li.appendChild(el("div", "note", item.note));
+      ul.appendChild(li);
+    }
+    plan.appendChild(ul);
+  } else plan.appendChild(el("span", "muted", "no plan yet"));
+  const agents = $("agents");
+  agents.replaceChildren();
+  if (st.subagents && st.subagents.length) {
+    for (const a of st.subagents) {
+      const row = el("div", "agent-row");
+      row.appendChild(el("span", null, `${a.id} ${a.name} `));
+      row.appendChild(el("span", "state", `${a.state} · ${a.agent || ((a.provider || "") + " " + (a.model || ""))} · ${a.turns} turn(s)` +
+        (a.tools && a.tools.length ? " · " + a.tools.join(", ") : "")));
+      agents.appendChild(row);
+    }
+  } else agents.appendChild(el("span", "muted", "none"));
+  if (st.externalAgents && st.externalAgents.length) agents.appendChild(el("div", "note", "external: " + st.externalAgents.join(", ")));
+  $("workspace").textContent = st.workspace ? `${st.workspace}\ntools: ${st.tools.join(", ")}` : "no workspace tools";
+  $("workspace").style.whiteSpace = "pre-wrap";
+  if (st.busy && !busy) setBusy(true, "running (started elsewhere)");
+}
+
+function setBusy(on, text) {
+  busy = on;
+  $("send").disabled = on; $("cancel").disabled = !on;
+  $("status").textContent = text || (on ? "running" : "");
+}
+
+async function load() {
+  const r = await fetch("/api/state", { headers: auth });
+  if (r.status === 401) { $("meta").textContent = "Not authorized: open the address the agent printed (it carries this run's token)."; return; }
+  const data = await r.json();
+  renderSnapshot(data.messages || []);
+  renderState(data.state);
+}
+
+async function send() {
+  const text = $("input").value.trim();
+  if (!text || busy) return;
+  setBusy(true, "running");
+  const body = { threadId, runId: "", messages: [{ id: "u" + Date.now(), role: "user", content: text }], tools: [], context: [], state: {}, forwardedProps: {} };
+  let r;
+  try {
+    r = await fetch("/api/run", { method: "POST", headers: { ...auth, "Content-Type": "application/json", "Accept": "text/event-stream" }, body: JSON.stringify(body) });
+  } catch (e) { setBusy(false, "connection failed"); return; }
+  if (!r.ok) {
+    let msg = r.status + "";
+    try { msg = (await r.json()).error || msg; } catch {}
+    log.appendChild(el("div", "msg error", msg));
+    setBusy(false, "");
+    return;
+  }
+  $("input").value = "";
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buffer.search(/\r?\n\r?\n/)) >= 0) {
+      const block = buffer.slice(0, cut);
+      buffer = buffer.slice(cut).replace(/^\r?\n\r?\n/, "");
+      const data = block.split(/\r?\n/).filter(l => l.startsWith("data:")).map(l => l.slice(5).replace(/^ /, "")).join("\n");
+      if (data) { try { handle(JSON.parse(data)); } catch (e) { console.error(e, data); } }
+    }
+  }
+  if (busy) setBusy(false, "stream closed");
+}
+
+$("send").onclick = send;
+$("cancel").onclick = () => fetch("/api/cancel", { method: "POST", headers: auth });
+$("input").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
+load();
+</script>
+</body>
+</html>

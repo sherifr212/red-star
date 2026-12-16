@@ -42,6 +42,11 @@ internal static class ClaudeCodeProcessArguments
             arguments.Add("--bare");
         }
 
+        if (options.StrictMcpConfig)
+        {
+            arguments.Add("--strict-mcp-config"); // verified against claude 2.1.346: no claude.ai connectors join the session
+        }
+
         if (!string.IsNullOrEmpty(options.PermissionMode))
         {
             arguments.Add("--permission-mode");

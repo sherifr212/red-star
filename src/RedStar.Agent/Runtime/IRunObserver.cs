@@ -23,6 +23,11 @@ internal interface IRunObserver
     {
     }
 
+    /// <summary>Output a running tool produced so far (a shell command's lines), before its result.</summary>
+    void OnToolProgress(RecordedToolCall call, string text)
+    {
+    }
+
     void OnToolResult(RecordedToolCall call, ToolOutcome outcome)
     {
     }

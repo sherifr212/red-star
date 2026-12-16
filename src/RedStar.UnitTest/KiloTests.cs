@@ -128,6 +128,66 @@ public class KiloTests
     }
 
     [Fact]
+    public void ResolveApiKey_PrefersConfiguredKey_ThenTheNamedVariable_AndReadsNoVariableByDefault()
+    {
+        var environment = new Dictionary<string, string?> { ["MY_KILO_PAT"] = " kilo-env-key " };
+        string? Lookup(string name) => environment.GetValueOrDefault(name);
+
+        Assert.Equal("", new KiloAgentOptions().ApiKeyEnvironmentVariable);
+        Assert.Null(KiloHeaders.ResolveApiKey(new KiloAgentOptions(), _ => "must-not-be-read"));
+        Assert.Equal("kilo-env-key", KiloHeaders.ResolveApiKey(new KiloAgentOptions { ApiKeyEnvironmentVariable = "MY_KILO_PAT" }, Lookup));
+        Assert.Equal("kilo-config", KiloHeaders.ResolveApiKey(
+            new KiloAgentOptions { ApiKey = "kilo-config", ApiKeyEnvironmentVariable = "MY_KILO_PAT" }, Lookup));
+        Assert.Null(KiloHeaders.ResolveApiKey(new KiloAgentOptions { ApiKeyEnvironmentVariable = "UNSET" }, Lookup));
+    }
+
+    [Fact]
+    public async Task Create_And_ModelsClient_SendTheKeyFromTheNamedVariable_OnTheWire()
+    {
+        var options = new RedStarOptions
+        {
+            Agents = new AgentsOptions { Kilo = new KiloAgentOptions { ApiKeyEnvironmentVariable = "MY_KILO_PAT" } },
+        };
+        Func<string, string?> lookup = name => name == "MY_KILO_PAT" ? "kilo-env-key" : null;
+
+        var chat = new CapturingHandler();
+        using (var http = new HttpClient(new ConditionalAuthHandler { InnerHandler = chat }))
+        {
+            await KiloAgentFactory.Create(http, options, "kilo-auto/free", getEnvironmentVariable: lookup).RunAsync("hi");
+        }
+
+        var models = new CapturingHandler("""{"data":[]}""");
+        using (var http = new HttpClient(models))
+        {
+            await new KiloModelsClient(http, options, lookup).ListAsync();
+        }
+
+        Assert.Equal("Bearer kilo-env-key", chat.LastRequest!.Headers.Authorization!.ToString());
+        Assert.Equal("Bearer kilo-env-key", models.LastRequest!.Headers.Authorization!.ToString());
+    }
+
+    [Fact]
+    public void AgentsOptions_ListKeyVariables_AndEveryResolvedKey_ForHostsToHide()
+    {
+        var agents = new AgentsOptions
+        {
+            OpenRouter = new OpenRouterAgentOptions { ApiKey = "or-key" },
+            Kilo = new KiloAgentOptions { ApiKeyEnvironmentVariable = " MY_KILO_PAT " },
+            IBMBob = new IBMBobAgentOptions { ApiKeyEnvironmentVariable = "IBM_BOB_API_KEY" },
+            GoogleAI = new GoogleAIAgentOptions { ApiKey = "or-key" },
+        };
+        Func<string, string?> lookup = name => name switch
+        {
+            "MY_KILO_PAT" => "kilo-env-key",
+            _ => null,
+        };
+
+        Assert.Equal(["IBM_BOB_API_KEY", "MY_KILO_PAT"], agents.GetApiKeyEnvironmentVariables());
+        Assert.Equal(["or-key", "kilo-env-key"], agents.GetResolvedApiKeys(lookup));
+        Assert.Empty(new AgentsOptions { IBMBob = new IBMBobAgentOptions { ApiKeyEnvironmentVariable = "" } }.GetResolvedApiKeys(_ => null));
+    }
+
+    [Fact]
     public void ResponseExtractor_IsANoOp()
     {
         var extractor = new KiloAgentResponseExtractor();

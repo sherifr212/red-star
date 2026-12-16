@@ -27,7 +27,7 @@ There is one test class per Base type or provider, named `<Subject>Tests`:
     `LMStudioMcpLiveTests`.
   - GoogleAI: `GoogleAIAgentFactoryTests`, `GoogleAIModelsClientTests`, `GoogleAIHostedToolsTests`,
     `GoogleAIAgentResponseExtractorTests`, `GoogleAIThoughtSignaturePreservationTests`.
-  - OpenRouter and Kilo: `OpenRouterTests`, `KiloTests`, one file each covering options, factory, headers on
+  - OpenRouter, Kilo and IBM Bob: `OpenRouterTests`, `KiloTests`, `IBMBobTests`, one file each covering options, factory, headers on
     the wire, and models client.
   - ClaudeCode: `ClaudeCodeStreamJsonParserTests`, `ClaudeCodeAgentResponseExtractorTests`.
 
@@ -47,6 +47,7 @@ A new provider gets a `<Provider>Tests.cs`, or several files once it grows. Mirr
 | `FakeChatClient` | A plain `IChatClient` that streams fixed chunks or a custom stream, or throws. It records `LastMessages`/`LastOptions`. Wrap it in a real `ChatClientAgent` to test `ChatSession` and factories end to end. |
 | `FakeHttpMessageHandler` | One fixed status and JSON response; records `LastRequest`. For models clients. |
 | `ScriptedSseHandler` | Replays one queued SSE body or error per request and captures URI, auth and JSON body. For `LMStudioNativeChatClient`. |
+| `ActivityCapture` | Captures only the RedStar activities started by the current test (an ambient root activity plus a trace-filtered listener). For telemetry tag assertions. |
 | `InMemoryDocumentStore` | A `DispatchProxy` stand-in for Marten's `IDocumentStore` that records inserted documents on `SaveChangesAsync`. Any member `DbAIContextProvider` doesn't use throws `NotSupportedException`, so a test can't pass against an unmodeled call. |
 
 `FakeChatClient` is **duplicated on purpose** in `RedStar.UnitTest.Cli/Fakes/`, because neither test project may
@@ -62,8 +63,9 @@ one file; promote it to `Fakes/` once a second class needs it.
   `new ConditionalAuthHandler { InnerHandler = capture }` so the placeholder stripping is tested too.
 - **Non-streaming fakes work.** `agent.RunAsync("hi")` against a capturing handler that returns a minimal
   `chat.completion` JSON is enough to exercise an OpenAI-SDK factory.
-- **Telemetry assertions** use a scoped `ActivityListener` on `RedStarTelemetry.ServiceName` (see
-  `ModelsClientTests`). Listeners are process-global, so filter on the activity or instrument name.
+- **Telemetry assertions** use `Fakes/ActivityCapture` (see `ModelsClientTests`). Listeners are process-global and
+  test classes run in parallel, so a plain listener also sees other tests' activities; `ActivityCapture` keeps only
+  activities in its own ambient trace. A bare `ActivityListener` that keeps "the last stopped activity" is flaky.
 - **Inference logging.** Pass `documentStore: null` (no logging) unless the test is about persistence. In that
   case use `InMemoryDocumentStore`.
 - **ClaudeCode tests run against captured stream-json fixture lines.** The parser is pure; no process is

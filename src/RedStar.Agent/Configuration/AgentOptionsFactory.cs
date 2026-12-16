@@ -32,7 +32,7 @@ internal static class AgentOptionsFactory
     /// <c>ProviderAgentBuilder</c>.
     /// </summary>
     public static IReadOnlyList<string> SupportedAgents { get; } =
-        [AgentNames.GoogleAI, AgentNames.LMStudio, AgentNames.OpenRouter, AgentNames.Kilo];
+        [AgentNames.GoogleAI, AgentNames.LMStudio, AgentNames.OpenRouter, AgentNames.Kilo, AgentNames.IBMBob];
 
     public static (RedStarOptions Options, TapeAgentOptions Tape) Build(AgentOverrides overrides, string? basePath = null)
     {
@@ -48,7 +48,12 @@ internal static class AgentOptionsFactory
         return Build(configuration, overrides);
     }
 
-    public static (RedStarOptions Options, TapeAgentOptions Tape) Build(IConfiguration configuration, AgentOverrides overrides)
+    /// <param name="getEnvironmentVariable">
+    /// Lookup for the provider key variables, used to work out which values <c>shell_run</c> must hide; for tests.
+    /// Defaults to the process environment.
+    /// </param>
+    public static (RedStarOptions Options, TapeAgentOptions Tape) Build(
+        IConfiguration configuration, AgentOverrides overrides, Func<string, string?>? getEnvironmentVariable = null)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(overrides);
@@ -63,6 +68,12 @@ internal static class AgentOptionsFactory
         options.Agent = agent;
 
         options = options.ApplyOverrides(agent: agent, defaultModel: overrides.Model);
+
+        // Whatever provider runs, no provider key may reach shell_run: neither a variable a provider reads its key
+        // from, nor any other variable that happens to hold one of the configured keys (e.g. the variable a user
+        // copied into RedStar__Agents__Kilo__ApiKey).
+        tape.Tools.HiddenEnvironmentVariables.AddRange(options.Agents.GetApiKeyEnvironmentVariables());
+        tape.Tools.HiddenEnvironmentValues.AddRange(options.Agents.GetResolvedApiKeys(getEnvironmentVariable));
 
         return (options, tape);
     }

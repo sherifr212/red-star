@@ -88,7 +88,8 @@
                 "GoogleAI",
                 "LMStudio",
                 "OpenRouter",
-                "Kilo"
+                "Kilo",
+                "IBMBob"
             ],
             "default": "GoogleAI"
         },

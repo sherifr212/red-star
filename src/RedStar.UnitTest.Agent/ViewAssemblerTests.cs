@@ -7,6 +7,7 @@ using RedStar.Agent.Tapes;
 
 namespace RedStar.UnitTest.Agent;
 
+[Trait(TestCategories.Name, TestCategories.Context)]
 public sealed class ViewAssemblerTests
 {
     private static readonly JsonElement NoArgs = JsonDocument.Parse("{}").RootElement;

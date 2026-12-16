@@ -5,6 +5,8 @@ using System.Linq;
 using RedStar.Base;
 using RedStar.Base.Agents.ClaudeCode;
 using RedStar.Base.Agents.GoogleAI;
+using RedStar.Base.Agents.IBMBob;
+using RedStar.Base.Agents.Kilo;
 using RedStar.Base.Agents.Unsloth;
 
 namespace RedStar.Cli.Infrastructure;
@@ -35,7 +37,19 @@ internal static class AgentConfigurationResolver
 
         if (string.Equals(options.Agent, AgentNames.Kilo, StringComparison.OrdinalIgnoreCase))
         {
-            return new ActiveAgentSettings(AgentNames.Kilo, options.Agents.Kilo.BaseUrl, options.Agents.Kilo.ApiKey, null, null);
+            // Like IBM Bob, the key may come from a named environment variable; only "is it set" is ever shown.
+            return new ActiveAgentSettings(
+                AgentNames.Kilo, options.Agents.Kilo.BaseUrl,
+                KiloHeaders.ResolveApiKey(options.Agents.Kilo) ?? string.Empty, null, null);
+        }
+
+        if (string.Equals(options.Agent, AgentNames.IBMBob, StringComparison.OrdinalIgnoreCase))
+        {
+            // The key may come from the IBM_BOB_API_KEY environment variable rather than config, so resolve it the
+            // same way the factory does; the startup box only ever reports whether it is set, never its value.
+            return new ActiveAgentSettings(
+                AgentNames.IBMBob, options.Agents.IBMBob.BaseUrl,
+                IBMBobHeaders.ResolveApiKey(options.Agents.IBMBob) ?? string.Empty, null, null);
         }
 
         if (string.Equals(options.Agent, AgentNames.GoogleAI, StringComparison.OrdinalIgnoreCase))
