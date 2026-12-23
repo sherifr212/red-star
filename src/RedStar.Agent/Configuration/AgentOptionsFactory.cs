@@ -32,7 +32,7 @@ internal static class AgentOptionsFactory
     /// <c>ProviderAgentBuilder</c>.
     /// </summary>
     public static IReadOnlyList<string> SupportedAgents { get; } =
-        [AgentNames.GoogleAI, AgentNames.LMStudio, AgentNames.OpenRouter, AgentNames.Kilo, AgentNames.IBMBob];
+        [AgentNames.GoogleAI, AgentNames.LMStudio, AgentNames.OpenRouter, AgentNames.Kilo, AgentNames.IBMBob, AgentNames.ClaudeCode];
 
     public static (RedStarOptions Options, TapeAgentOptions Tape) Build(AgentOverrides overrides, string? basePath = null)
     {

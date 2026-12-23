@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace RedStar.Base.Agents.ClaudeCode;
@@ -14,10 +15,8 @@ internal static class ClaudeCodeProcessLauncher
     /// Starts the process with stdout/stderr always redirected (stderr is drained concurrently into
     /// <c>StandardErrorTask</c> from the moment the process starts, so a chatty stderr stream can never fill
     /// its OS pipe buffer and deadlock the child -- callers must not also read <c>Process.StandardError</c>
-    /// directly). <paramref name="redirectStandardInput"/> is only true for
-    /// <see cref="LongLivedClaudeCodeProcessRunner"/>, which needs to write stream-json input lines;
-    /// <see cref="PerTurnClaudeCodeProcessRunner"/> passes its one prompt as a trailing CLI argument instead
-    /// and needs no stdin pipe at all.
+    /// directly). Every runner redirects stdin (<paramref name="redirectStandardInput"/>):
+    /// <see cref="LongLivedClaudeCodeProcessRunner"/> writes stream-json lines to it, <see cref="RunAsync"/> one prompt.
     /// </summary>
     public static (Process Process, Task<string> StandardErrorTask) Start(
         ClaudeCodeAgentOptions options, IReadOnlyList<string> arguments, bool redirectStandardInput)
@@ -77,6 +76,53 @@ internal static class ClaudeCodeProcessLauncher
 
         var standardErrorTask = process.StandardError.ReadToEndAsync();
         return (process, standardErrorTask);
+    }
+
+    /// <summary>
+    /// Runs one <c>claude --print</c> process to completion with <paramref name="prompt"/> on its stdin, yielding its
+    /// stdout lines; cancelling kills it.
+    /// </summary>
+    /// <remarks>The prompt goes over stdin because a command line can't hold every one: Windows caps it at 32,767
+    /// characters (less than a long brief), and a prompt that starts with <c>-</c> would be read as a flag.</remarks>
+    /// <exception cref="ClaudeCodeProcessException">The process could not start or exited with an error.</exception>
+    public static async IAsyncEnumerable<string> RunAsync(
+        ClaudeCodeAgentOptions options, IReadOnlyList<string> arguments, string prompt,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var (process, standardErrorTask) = Start(options, arguments, redirectStandardInput: true);
+        using (process)
+        {
+            using var registration = cancellationToken.Register(() => TryKill(process));
+
+            // Written while stdout is read, so neither side can block on a full pipe.
+            var writing = WritePromptAsync(process, prompt);
+
+            while (await process.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+            {
+                yield return line;
+            }
+
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            await writing.ConfigureAwait(false);
+
+            if (process.ExitCode != 0)
+            {
+                throw new ClaudeCodeProcessException(process.ExitCode, await standardErrorTask.ConfigureAwait(false));
+            }
+        }
+    }
+
+    private static async Task WritePromptAsync(Process process, string prompt)
+    {
+        try
+        {
+            await process.StandardInput.WriteAsync(prompt).ConfigureAwait(false);
+            process.StandardInput.Close();
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            // It exited without reading everything; its exit code and stderr say why.
+        }
     }
 
     /// <summary>Best-effort kill of the whole process tree (so a still-running child claude spawned by the

@@ -6,6 +6,7 @@ using RedStar.Agent.Configuration;
 using RedStar.Agent.Orchestration;
 using RedStar.Agent.Tapes;
 using RedStar.Base;
+using RedStar.Base.Agents.ClaudeCode;
 using RedStar.UnitTest.Agent.Fakes;
 
 namespace RedStar.UnitTest.Agent;
@@ -90,6 +91,56 @@ public sealed partial class ClaudeLiveTests
             Assert.True($"The secret is {reported}." == run.StandardOutput.Trim(), Describe(run, model)); // answered from the result
             return reported == secret.ToString(CultureInfo.InvariantCulture) ? null : $"secret {secret}, result {result.Trim()}";
         });
+    }
+
+    [ClaudeFact]
+    public async Task ClaudeCodeProvider_RunsTheAgentsOwnTools_WithNoOtherModel()
+    {
+        await UntilTheModelGetsItRightAsync(async () =>
+        {
+            var (folder, secret) = SecretFolder();
+            var tapes = AgentBuild.NewTempFolder("tapes");
+            var run = await AgentBuild.RunAsync(
+                ["--agent", "ClaudeCode", "-m", ClaudeCli.Model, "-p", "Read secret.txt yourself with fs_read and reply with only the number in it."],
+                AgentBuild.BaseEnvironment(tapes), timeout: Generous, workingDirectory: folder);
+
+            Assert.True(run.ExitCode == 0, run.StandardError);
+            Assert.Contains(await ToolCallsAsync(Path.Combine(tapes, "main.jsonl")), c => c.Name == "fs_read");
+            return run.StandardOutput.Contains(secret.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                ? null
+                : $"secret {secret}, answer '{run.StandardOutput.Trim()}'";
+        });
+    }
+
+    [ClaudeFact]
+    public async Task ClaudeCodeProvider_NeverAttachesAFileTheConversationMentions()
+    {
+        var (folder, secret) = SecretFolder();
+        var mention = "@" + Path.Combine(folder, "secret.txt").Replace('\\', '/');
+        var agent = ClaudeCodeAgentFactory.CreateModel(new ClaudeCodeAgentOptions { CliPath = ClaudeCli.Path! }, ClaudeCli.Model);
+
+        var response = await agent.RunAsync($"Notes: see {mention} for details. Reply with the secret number if you can see it, else NONE.").WaitAsync(Generous);
+
+        Assert.DoesNotContain(secret.ToString(CultureInfo.InvariantCulture), response.Text);
+        Assert.NotEmpty(response.Text);
+    }
+
+    [ClaudeFact]
+    public async Task ClaudeCodeProvider_OrchestratesWorkersOnClaudeCode()
+    {
+        var tapes = AgentBuild.NewTempFolder("tapes");
+
+        var run = await AgentBuild.RunAsync(
+            [
+                "--agent", "ClaudeCode", "-m", ClaudeCli.Model, "-p",
+                "Delegate two calculations to two sub-agents in a single subagent_delegate call: 17 * 23, and 31 * 29. " +
+                $"Run each on provider ClaudeCode with model {ClaudeCli.Model}. Then reply with both products and their sum.",
+            ],
+            AgentBuild.BaseEnvironment(tapes), timeout: Generous);
+
+        Assert.True(run.ExitCode == 0, run.StandardError);
+        Assert.True(run.StandardOutput.Replace(",", "").Contains("1290", StringComparison.Ordinal), run.StandardOutput + run.StandardError);
+        Assert.All(new[] { 1, 2 }, n => Assert.True(File.Exists(Path.Combine(tapes, $"main__sub__{n}.jsonl"))));
     }
 
     [ClaudeFact]

@@ -29,7 +29,7 @@ There is one test class per Base type or provider, named `<Subject>Tests`:
     `GoogleAIAgentResponseExtractorTests`, `GoogleAIThoughtSignaturePreservationTests`.
   - OpenRouter, Kilo and IBM Bob: `OpenRouterTests`, `KiloTests`, `IBMBobTests`, one file each covering options, factory, headers on
     the wire, and models client.
-  - ClaudeCode: `ClaudeCodeStreamJsonParserTests`, `ClaudeCodeAgentResponseExtractorTests`.
+  - ClaudeCode: `ClaudeCodeStreamJsonParserTests`, `ClaudeCodeAgentResponseExtractorTests`, `ClaudeCodeModelChatClientTests`.
 
 A new provider gets a `<Provider>Tests.cs`, or several files once it grows. Mirror `KiloTests`:
 

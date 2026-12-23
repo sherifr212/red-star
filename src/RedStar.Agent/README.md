@@ -8,7 +8,8 @@ directory you start it in, with a small set of [workspace tools](#workspace-tool
 run its own [web page](#a-web-page-per-run).
 
 - Runs on **Google AI (Gemini)** by default, or on the provider set in `TapeAgent:DefaultProvider`.
-- `--agent LMStudio`, `--agent OpenRouter`, `--agent Kilo` or `--agent IBMBob` switches providers for one run. Future providers will be chosen the same way.
+- `--agent LMStudio`, `--agent OpenRouter`, `--agent Kilo`, `--agent IBMBob` or `--agent ClaudeCode` switches providers for one run. Future providers will be chosen the same way.
+- No model API at all? `--agent ClaudeCode` runs everything on your Claude Code login: see [Running on Claude Code](#running-on-claude-code).
 - The command line takes only the provider (`--agent`) and its model (`-m`/`--model`), plus `-p` for a one-shot prompt. Every other setting comes from configuration.
 
 ## The model, as implemented
@@ -37,6 +38,68 @@ The runner keeps no message list of its own: before every model call it rebuilds
 5. If the model answered without tool calls: append the answer and the turn is done.
 
 Model tools: `tape_handoff`, `tape_search`, `tape_read`, `tape_anchors`, `tape_recall`, `tape_info`, `tape_correct` (and `session_query` when enabled). The orchestrator also has `subagent_delegate`, `subagent_follow_up`, `subagent_close` and `subagent_list`.
+
+## Running on Claude Code
+
+`--agent ClaudeCode` uses the `claude` CLI as the agent's model, on your Claude Code login: no API key, no model
+endpoint. Install [Claude Code](https://claude.com/claude-code), then sign in once:
+
+```
+claude auth login
+claude auth status        # "loggedIn": true
+```
+
+From `src/`:
+
+```
+dotnet run --project RedStar.Agent -- --agent ClaudeCode -p "hello"                   # one turn, on the CLI's default model
+dotnet run --project RedStar.Agent -- --agent ClaudeCode -m sonnet                    # interactive session
+dotnet run --project RedStar.Agent -- ui --agent ClaudeCode -m opus                   # with its own web page
+```
+
+The agent works in the directory you start it in, so for your own project use the built executable
+(`build-agent.cmd` puts it in `build/agent/`):
+
+```
+cd C:\path\to\your\project
+D:\path\to\red-star\build\agent\RedStar.Agent.exe --agent ClaudeCode -m sonnet -p "Find the TODOs in src and summarise them"
+D:\path\to\red-star\build\agent\RedStar.Agent.exe --agent ClaudeCode -m opus -p "Delegate to two sub-agents in parallel, on provider ClaudeCode with model haiku: list the public types in src/A, and in src/B. Then compare them."
+D:\path\to\red-star\build\agent\RedStar.Agent.exe --agent ClaudeCode -m sonnet -p "Have claude-code (model opus) review src/Program.cs for bugs" > review.txt
+```
+
+To make it the default, so no flag is needed (PowerShell; or set the same keys in `appsettings.local.json`):
+
+```powershell
+$env:TapeAgent__DefaultProvider = "ClaudeCode"
+$env:RedStar__Agents__ClaudeCode__DefaultModel = "sonnet"
+```
+
+`-m` takes `sonnet`, `opus`, `haiku`, `fable` or a full Claude model id; without it the CLI's own default is used.
+
+Claude Code can take three parts in a run, and they combine:
+
+| Part | How to get it | Tools it uses |
+| --- | --- | --- |
+| The agent itself (orchestrator or solo) | `--agent ClaudeCode` | RedStar's own (`fs_*`, `shell_run`, `tape_*`, `subagent_*`), recorded on the tape |
+| A local sub-agent | the orchestrator names `provider` `ClaudeCode` and a `model` in the task | the RedStar workspace tools the task grants |
+| The external agent `claude-code` | the orchestrator names `agent` `claude-code` and a `model` in the task, whatever provider it runs on itself | Claude Code's own (`Read`, `Grep`, `Glob` by default): see [Claude Code as a sub-agent](#claude-code-as-a-sub-agent) |
+
+Good to know:
+
+- Every step starts one `claude` process and sends the whole view again, so a step is slower than on an API. All of
+  it counts against your Claude plan's usage limits.
+- As the agent's model, Claude Code gets no tools, MCP servers or saved session of its own, and doesn't see your
+  project's `CLAUDE.md` (put standing instructions in `TapeAgent:SystemPrompt`). Files are read only through RedStar's
+  workspace tools; `@file` mentions are not expanded.
+- `MaxBudgetUsd` in `RedStar:Agents:ClaudeCode` caps each step.
+- If `ANTHROPIC_API_KEY` is set, the CLI may use that key, billed as API usage, instead of your login. The startup
+  banner warns about it; unset it to be sure.
+
+| You see | Do this |
+| --- | --- |
+| `The claude CLI was not found` | Install Claude Code, or set `RedStar:Agents:ClaudeCode:CliPath` to its full path |
+| `Not logged in` | Run `claude auth login` in an ordinary terminal. Programs started from inside the Claude desktop app can't use that app's sign-in |
+| `Claude asked for a tool in a form that can't be read` | The model got the tool format wrong twice. Ask again, or use a stronger model than `haiku` |
 
 ## Orchestrator and sub-agents
 
@@ -171,6 +234,7 @@ dotnet run --project RedStar.Agent -- --agent OpenRouter -m openai/gpt-4o-mini #
 dotnet run --project RedStar.Agent -- --agent Kilo -p "hello"                 # Kilo gateway (kilo-auto/free, no key needed)
 dotnet run --project RedStar.Agent -- ui --agent Kilo                         # the same, with its own web page
 dotnet run --project RedStar.Agent -- --agent IBMBob -p "hello"               # IBM Bob (key from IBM_BOB_API_KEY)
+dotnet run --project RedStar.Agent -- --agent ClaudeCode -m sonnet -p "hello" # Claude Code login, no API key
 ```
 
 Kilo takes either an API key or a personal access token in `RedStar:Agents:Kilo:ApiKey` (both are sent as a
@@ -190,8 +254,8 @@ Ctrl+C stops the running turn. Whatever was produced before the stop stays on th
 
 Config is layered `appsettings.json` → `appsettings.local.json` → environment variables. The command line adds only `--agent` and `--model`.
 
-- **Providers.** `RedStar:Agents:GoogleAI:*`, `RedStar:Agents:LMStudio:*`, `RedStar:Agents:OpenRouter:*`, `RedStar:Agents:Kilo:*` and `RedStar:Agents:IBMBob:*` are the same sections and keys `redstar` reads. Endpoints, API keys, thinking effort, sampling and hosted tools are all set there.
-- **Provider choice.** `--agent` wins; without it, `TapeAgent:DefaultProvider` (`GoogleAI`, `LMStudio`, `OpenRouter`, `Kilo` or `IBMBob`) picks the provider; when that is empty too, GoogleAI. An unsupported value in either place is an error, not a silent fallback. `RedStar:Agent` (the CLI's key) is ignored. `--model` overrides the chosen provider's `DefaultModel`.
+- **Providers.** `RedStar:Agents:GoogleAI:*`, `RedStar:Agents:LMStudio:*`, `RedStar:Agents:OpenRouter:*`, `RedStar:Agents:Kilo:*`, `RedStar:Agents:IBMBob:*` and `RedStar:Agents:ClaudeCode:*` are the same sections and keys `redstar` reads. Endpoints, API keys, thinking effort, sampling and hosted tools are all set there.
+- **Provider choice.** `--agent` wins; without it, `TapeAgent:DefaultProvider` (`GoogleAI`, `LMStudio`, `OpenRouter`, `Kilo`, `IBMBob` or `ClaudeCode`) picks the provider; when that is empty too, GoogleAI. An unsupported value in either place is an error, not a silent fallback. `RedStar:Agent` (the CLI's key) is ignored. `--model` overrides the chosen provider's `DefaultModel`.
 - **Tape.** The `TapeAgent:*` section holds `DefaultProvider`, `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery`, `SystemPrompt`, `ShowReasoning`, `Ephemeral`, and the orchestration keys `Orchestrate`, `MaxSubAgents`, `SubAgentReplyMaxChars`, `SubAgentIdleTimeoutSeconds`, `RemoteAgents` (external A2A agents: `Name`, `Url`, `Description`, `ApiKey`, `AllowedHosts`) and `ClaudeCode` (the built-in Claude Code sub-agent), the workspace tools' `Tools` (`Available`, `Shell`, `ShellTimeoutSeconds`, `MaxOutputChars`), and the run page's `Ui` (`Port`, `OpenBrowser`).
 
 [`appsettings.local.sample.json`](appsettings.local.sample.json) is a commented reference copy of every setting: copy it to `appsettings.local.json` and fill in your values. `appsettings.local.json` is git-ignored (every `*.local.json` is, in `src/` and `build/`), so your keys stay on your machine. API keys can also come from the `RedStar__Agents__<Provider>__ApiKey` environment variables.

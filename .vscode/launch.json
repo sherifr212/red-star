@@ -89,7 +89,8 @@
                 "LMStudio",
                 "OpenRouter",
                 "Kilo",
-                "IBMBob"
+                "IBMBob",
+                "ClaudeCode"
             ],
             "default": "GoogleAI"
         },

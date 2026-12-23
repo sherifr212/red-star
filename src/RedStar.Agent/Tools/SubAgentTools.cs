@@ -6,6 +6,7 @@ using Microsoft.Extensions.AI;
 
 using RedStar.Agent.Orchestration;
 using RedStar.Agent.Tapes;
+using RedStar.Base;
 
 namespace RedStar.Agent.Tools;
 
@@ -189,6 +190,7 @@ internal sealed partial class SubAgentTools
             "You choose what each sub-agent runs on: a local sub-agent needs 'provider' (one of " +
             $"{string.Join(", ", _pool.Options.EffectiveProviders)}) and 'model'; it never inherits yours" +
             (_pool.Options.Host.Length > 0 ? $" (you run on {_pool.Options.Host})" : "") + "." +
+            ClaudeProviderNote() +
             ToolsNote() +
             ExternalAgentsNote(),
             """
@@ -233,6 +235,12 @@ internal sealed partial class SubAgentTools
             "plus the providers and external agents a task may use.",
             """{"type":"object","properties":{}}"""),
     ];
+
+    private string ClaudeProviderNote() =>
+        _pool.Options.EffectiveProviders.Contains(AgentNames.ClaudeCode, StringComparer.OrdinalIgnoreCase)
+            ? $" On provider {AgentNames.ClaudeCode}, 'model' is {ClaudeCodeAgentConnector.ModelHint}; that is still a local " +
+              "sub-agent with the workspace tools you grant it, not the external Claude Code agent."
+            : "";
 
     private string ToolsNote() =>
         _pool.Options.EffectiveGrantableTools.Count == 0

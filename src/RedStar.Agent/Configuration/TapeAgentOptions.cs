@@ -3,7 +3,7 @@ namespace RedStar.Agent.Configuration;
 /// <summary>
 /// Tape-agent runtime settings, bound from the top-level <c>TapeAgent</c> config section
 /// (<c>TapeAgent__*</c> env vars). Provider connection settings are <em>not</em> here: they reuse
-/// the <c>RedStar:Agents:{GoogleAI,LMStudio,OpenRouter,Kilo,IBMBob}</c> sections exactly as <c>redstar</c> (RedStar.Cli) reads them.
+/// the <c>RedStar:Agents:{GoogleAI,LMStudio,OpenRouter,Kilo,IBMBob,ClaudeCode}</c> sections exactly as <c>redstar</c> (RedStar.Cli) reads them.
 /// </summary>
 internal sealed class TapeAgentOptions
 {
@@ -11,7 +11,7 @@ internal sealed class TapeAgentOptions
 
     /// <summary>
     /// The provider to use when <c>--agent</c> isn't passed: one of <c>GoogleAI</c>, <c>LMStudio</c>,
-    /// <c>OpenRouter</c>, <c>Kilo</c>, <c>IBMBob</c> (case-insensitive). Empty means GoogleAI. <c>--agent</c> still wins over it.
+    /// <c>OpenRouter</c>, <c>Kilo</c>, <c>IBMBob</c>, <c>ClaudeCode</c> (case-insensitive). Empty means GoogleAI. <c>--agent</c> still wins over it.
     /// </summary>
     public string DefaultProvider { get; set; } = "";
 

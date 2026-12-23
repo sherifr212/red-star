@@ -108,15 +108,15 @@ internal interface ISubAgentLauncher
 /// process is <c>testhost</c> -- to name the RedStar executable and add settings for its children.</para>
 /// <para><b>Key scrubbing.</b> <paramref name="hiddenEnvironmentVariables"/> and <paramref name="hiddenEnvironmentValues"/>
 /// (from the orchestrator's <see cref="Configuration.WorkspaceToolOptions"/>) are used to strip provider key
-/// variables from the child's inherited environment before the child starts, so a key that lives in an ambient
-/// variable of any name (e.g. <c>KILO_PAT_KEY</c>) cannot be echoed by the child's <c>shell_run</c>. The child
-/// then rebuilds its own lists from its own config, completing the guarantee.</para>
+/// copies from the child's inherited environment: a variable that merely holds a key's value, under a name no
+/// provider reads. What the child configures its provider from stays (see <see cref="BuildStartInfo"/>); the child
+/// hides that from its own <c>shell_run</c>, whose lists it rebuilds from the same configuration.</para>
 /// </remarks>
 /// <param name="executablePath">The RedStar executable to start (an apphost, or an app <c>.dll</c> run through the
 /// <c>dotnet</c> muxer); null for this process's own.</param>
 /// <param name="environment">Extra environment variables for every child, on top of the inherited ones; null for none.</param>
-/// <param name="hiddenEnvironmentVariables">Provider key variable names to strip from each child's environment.</param>
-/// <param name="hiddenEnvironmentValues">Provider key values: any variable whose value matches one is also stripped.</param>
+/// <param name="hiddenEnvironmentVariables">The variables providers read their keys from: the child needs them, so they are kept.</param>
+/// <param name="hiddenEnvironmentValues">Provider key values: any other variable holding one is stripped.</param>
 internal sealed class ProcessSubAgentLauncher(
     string? executablePath = null, IReadOnlyDictionary<string, string?>? environment = null,
     IReadOnlyList<string>? hiddenEnvironmentVariables = null, IReadOnlyList<string>? hiddenEnvironmentValues = null) : ISubAgentLauncher
@@ -205,12 +205,12 @@ internal sealed class ProcessSubAgentLauncher(
     /// NOT written here; they are written in <see cref="LaunchAsync"/> after the caller's override loop, so they
     /// are always non-overridable and never duplicated. If you add a new per-launch variable, add it there too.
     ///
-    /// <para>Key scrubbing: any variable whose name is in <paramref name="hiddenVariables"/> or whose trimmed value
-    /// is in <paramref name="hiddenValues"/> (and is at least <see cref="Tools.WorkspaceTools.MinHiddenValueLength"/>
-    /// characters) is removed from the child's environment. This closes the gap where a key in an ambient variable
-    /// of any name (e.g. <c>KILO_PAT_KEY</c>) survives into the child and can be echoed by its <c>shell_run</c>;
-    /// the child's own <see cref="Configuration.AgentOptionsFactory.Build"/> then completes the guarantee by
-    /// re-resolving its own provider keys.</para>
+    /// <para>Key scrubbing: a variable whose trimmed value is in <paramref name="hiddenValues"/> (at least
+    /// <see cref="Tools.WorkspaceTools.MinHiddenValueLength"/> characters) is removed, unless the child reads its
+    /// configuration from it: <c>RedStar__*</c> and the key variables in <paramref name="hiddenVariables"/> must
+    /// survive, or a provider configured through the environment works in the orchestrator and fails in every
+    /// sub-agent. They still never reach a command: the child's <c>shell_run</c> removes them itself
+    /// (<see cref="Tools.WorkspaceTools"/>).</para>
     /// </remarks>
     internal static ProcessStartInfo BuildStartInfo(
         string processPath, string? entryAssemblyPath, string provider, string model,
@@ -249,10 +249,8 @@ internal sealed class ProcessSubAgentLauncher(
             startInfo.ArgumentList.Add(model);
         }
 
-        // Scrub provider keys from the inherited environment before the child starts. This prevents an ambient
-        // variable of any name that holds a key value from being echoed by the child's shell_run before the
-        // child's own AgentOptionsFactory can rebuild its own hidden-values list from config.
-        var hiddenVarSet = new HashSet<string>(hiddenVariables ?? [], StringComparer.OrdinalIgnoreCase)
+        // Drop stray copies of provider keys, but keep what the child configures its own provider from.
+        var configurationVariables = new HashSet<string>(hiddenVariables ?? [], StringComparer.OrdinalIgnoreCase)
         {
             IBMBobAgentOptions.DefaultApiKeyEnvironmentVariable,
         };
@@ -262,10 +260,10 @@ internal sealed class ProcessSubAgentLauncher(
             StringComparer.Ordinal);
         foreach (var (name, value) in startInfo.Environment.ToList())
         {
-            if (name.StartsWith("RedStar__", StringComparison.OrdinalIgnoreCase)
-                || name.StartsWith("REDSTAR_", StringComparison.OrdinalIgnoreCase)
-                || hiddenVarSet.Contains(name)
-                || (value is not null && secretSet.Contains(value.Trim())))
+            var configuresTheChild = name.StartsWith("RedStar__", StringComparison.OrdinalIgnoreCase) || configurationVariables.Contains(name);
+            if (!configuresTheChild
+                && (name.StartsWith("REDSTAR_", StringComparison.OrdinalIgnoreCase)
+                    || (value is not null && secretSet.Contains(value.Trim()))))
             {
                 startInfo.Environment.Remove(name);
             }

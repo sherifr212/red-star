@@ -27,6 +27,7 @@ public sealed class AgentOptionsFactoryTests
     [InlineData("openrouter", AgentNames.OpenRouter)]
     [InlineData("KILO", AgentNames.Kilo)]
     [InlineData("ibmbob", AgentNames.IBMBob)]
+    [InlineData("claudecode", AgentNames.ClaudeCode)]
     public void AgentFlag_IsMatchedCaseInsensitively(string flag, string expected)
     {
         var (options, _) = AgentOptionsFactory.Build(Config(), new AgentOverrides(Agent: flag));
@@ -36,7 +37,7 @@ public sealed class AgentOptionsFactoryTests
 
     [Theory]
     [InlineData("Unsloth")]
-    [InlineData("ClaudeCode")]
+    [InlineData("claude-code")] // the sub-agent's name, not the provider's
     public void UnsupportedProviders_AreRejected(string flag)
     {
         var ex = Assert.Throws<ArgumentException>(() => AgentOptionsFactory.Build(Config(), new AgentOverrides(Agent: flag)));

@@ -122,8 +122,8 @@ agent from configuration.
     approve anything while it works. It loads no MCP servers (`StrictMcpConfig`) unless `AllowedTools` names an
     `mcp__` tool: the user's servers and claude.ai connectors otherwise inject long instructions mid-turn, which
     made haiku misreport a number it had just read correctly in about a quarter of runs. `CompositeAgentConnector` puts it next to the A2A agents, and a name used
-    twice is a startup error. `ClaudeCode` is not an orchestrator or worker *provider*: `ClaudeCodeChatClient`
-    sends only the latest user message and no tool declarations, so it can't carry the runner's tool loop.
+    twice is a startup error. This external agent is not the `ClaudeCode` *provider* (see
+    [Providers](#providers-provideragentbuilder)): it uses Claude Code's own tools and session, the provider uses neither.
   - **Why not MAF's harness.** MAF 1.29 has no Claude Code agent: `Microsoft.Agents.AI.Anthropic` is the
     Messages API, and `Microsoft.Agents.AI.Harness`'s `HarnessAgent` is an in-process agent over an `IChatClient`
     that runs its own tool loop and chat history (the opposite of "the runner owns the loop" and "the tape is the
@@ -214,7 +214,10 @@ dispatched through `TapeTools` like every other tool, so the runner loop is unch
   Both lists are filled by `AgentOptionsFactory.Build` and are secrets: never log them. A command itself is not
   sandboxed, and the docs say so. **Worker children inherit the same guarantee:** `ProcessSubAgentLauncher` passes
   the orchestrator's hidden-variable and hidden-value lists to `BuildStartInfo`, which scrubs the child's
-  inherited environment before the child starts; the child's own factory then rebuilds its lists from config.
+  inherited environment of stray copies of keys before the child starts; the child's own factory then rebuilds its
+  lists from config. That scrub must keep `RedStar__*` and the named key variables: the child configures its provider
+  from them (stripping them once broke every environment-configured provider in sub-agents), and its `shell_run`
+  hides them itself.
   `shell_run` within a worker is therefore subject to the same two-layer scrub.
 - **Grants.** The parent gets every tool in `TapeAgent:Tools:Available` (all when empty, `AgentCommand.AvailableTools`).
   A local sub-agent gets exactly what its task grants, fixed at spawn. Claude Code gets no grant (its own
@@ -277,7 +280,7 @@ stay on each command's own class.
 `AgentOptionsFactory.Build`:
 
 - **Sources.** It binds `appsettings.json`, then `appsettings.local.json`, then env vars, using the same
-  `RedStar:Agents:{GoogleAI,LMStudio,OpenRouter,Kilo,IBMBob}` sections as `redstar`.
+  `RedStar:Agents:{GoogleAI,LMStudio,OpenRouter,Kilo,IBMBob,ClaudeCode}` sections as `redstar`.
 - **`RedStar:Agent` is ignored,** so a `RedStar__Agent=Unsloth` set for the CLI can't leak in.
 - **Provider precedence:** `--agent`, then `TapeAgent:DefaultProvider`, then GoogleAI. Values are matched
   case-insensitively against `SupportedAgents`. An unsupported value is an `ArgumentException` that names its
@@ -319,6 +322,7 @@ The single place that switches on the provider. The runtime above it sees only a
 | OpenRouter | list, then `SelectDefault`; model must be listed | key required |
 | Kilo | list, then `SelectDefault`; model must be listed | no key (config or the variable `ApiKeyEnvironmentVariable` names): startup notes that only free models work |
 | IBMBob | list via `GET /model/info`, then `SelectDefault`; model must be listed | key required, from config or the `IBM_BOB_API_KEY` environment variable (which `worker` children inherit) |
+| ClaudeCode | none: `DefaultModel` goes to `claude --model`, empty for the CLI's default | no HTTP; `FindCli` must find the CLI or startup fails. `ClaudeCodeAgentFactory.CreateModel`, never `Create`: the whole view and the tool declarations go in one stateless run per step, and tool calls come back as text (see [Base's guide](../RedStar.Base/AGENTS.md#claude-code-agentsclaudecode)). `ClaudeAuthNote` warns when the login wouldn't be used |
 
 No tools and no `IDocumentStore` are passed to the factories. There is no Marten/Postgres dependency and no
 telemetry exporter here; the tape is the record.

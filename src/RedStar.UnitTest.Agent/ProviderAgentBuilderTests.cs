@@ -6,12 +6,14 @@ using Microsoft.Extensions.Configuration;
 using RedStar.Agent.Configuration;
 using RedStar.Agent.Runtime;
 using RedStar.Base;
+using RedStar.Base.Agents.ClaudeCode;
 using RedStar.Base.Agents.GoogleAI;
 using RedStar.Base.Agents.IBMBob;
 using RedStar.Base.Agents.Kilo;
 using RedStar.Base.Agents.LMStudio;
 using RedStar.Base.Agents.OpenRouter;
 using RedStar.Base.ModelListing;
+using RedStar.UnitTest.Agent.Fakes;
 
 namespace RedStar.UnitTest.Agent;
 
@@ -145,6 +147,43 @@ public sealed class ProviderAgentBuilderTests
         var built = await builder.BuildAsync(options, "be terse", CancellationToken.None);
 
         Assert.Equal(AgentNames.Kilo, built.Provider);
+    }
+
+    [Theory]
+    [InlineData("haiku", "haiku")]
+    [InlineData(null, "(CLI default model)")]
+    public async Task ClaudeCode_UsesTheCli_AndMakesNoRequest(string? model, string expectedModel)
+    {
+        var gateway = new FakeGateway(KiloModels);
+        var cli = new FakeClaudeCli(("", "hello"));
+        var options = Options(new AgentOverrides(Agent: "ClaudeCode", Model: model), ("RedStar:Agents:ClaudeCode:CliPath", cli.Path));
+
+        var built = await Builder(gateway).BuildAsync(options, "be terse", CancellationToken.None);
+        var response = await built.Agent.RunAsync("hi");
+
+        Assert.Equal((AgentNames.ClaudeCode, expectedModel, cli.Path), (built.Provider, built.Model, built.Endpoint));
+        Assert.Equal("hello", response.Text);
+        Assert.Contains("be terse", Assert.Single(cli.Requests).Request);
+        Assert.Empty(gateway.Requests);
+    }
+
+    [Theory]
+    [InlineData(ClaudeCodeAuthModes.CliLogin, false, null, null)]
+    [InlineData(ClaudeCodeAuthModes.CliLogin, false, "some-key", "ANTHROPIC_API_KEY is set")]
+    [InlineData(ClaudeCodeAuthModes.CliLogin, true, null, "Bare is on")]
+    [InlineData(ClaudeCodeAuthModes.ApiKey, false, null, "billed as API usage")]
+    public void ClaudeCode_NotesWhenTheLoginWouldNotBeUsed(string authMode, bool bare, string? ambientKey, string? expected)
+    {
+        var note = ProviderAgentBuilder.ClaudeAuthNote(new ClaudeCodeAgentOptions { AuthMode = authMode, Bare = bare }, _ => ambientKey);
+
+        if (expected is null)
+        {
+            Assert.Null(note);
+            return;
+        }
+
+        Assert.Contains(expected, note);
+        Assert.DoesNotContain("some-key", note);
     }
 
     private static RedStarOptions Options(AgentOverrides overrides, params (string Key, string Value)[] config)

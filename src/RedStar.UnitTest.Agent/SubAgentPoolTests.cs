@@ -748,7 +748,7 @@ public sealed class SubAgentPoolTests
         Assert.Contains("\"agent\"", schema);
         Assert.Contains("\"provider\"", schema);
         Assert.Contains("\"model\"", schema);
-        Assert.Contains("needs 'provider' (one of GoogleAI, LMStudio, OpenRouter, Kilo, IBMBob) and 'model'", delegateTool.Description);
+        Assert.Contains("needs 'provider' (one of GoogleAI, LMStudio, OpenRouter, Kilo, IBMBob, ClaudeCode) and 'model'", delegateTool.Description);
         Assert.Contains("\"external_agents\"", listed.Output);
         Assert.Contains("\"providers\"", listed.Output);
     }
@@ -813,6 +813,29 @@ public sealed class SubAgentPoolTests
         finally
         {
             Environment.SetEnvironmentVariable(ambientVar, original);
+        }
+    }
+
+    [Fact]
+    public void Launcher_KeepsWhatTheChildConfiguresItsProviderFrom()
+    {
+        const string setting = "RedStar__Agents__ZZTest__ApiKey";
+        const string keyVariable = "ZZ_TEST_NAMED_KEY_VARIABLE";
+        Environment.SetEnvironmentVariable(setting, "configured-secret");
+        Environment.SetEnvironmentVariable(keyVariable, "configured-secret");
+        try
+        {
+            var info = ProcessSubAgentLauncher.BuildStartInfo(
+                Environment.ProcessPath!, @"C:\app\RedStar.Agent.dll", "Kilo", "kilo-auto/free",
+                hiddenVariables: [keyVariable], hiddenValues: ["configured-secret"]);
+
+            Assert.True(info.Environment.ContainsKey(setting), "a worker reads the same RedStar__* settings as its orchestrator");
+            Assert.True(info.Environment.ContainsKey(keyVariable), "a worker's provider reads its key from this variable");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(setting, null);
+            Environment.SetEnvironmentVariable(keyVariable, null);
         }
     }
 

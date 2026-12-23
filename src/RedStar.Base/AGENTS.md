@@ -283,6 +283,14 @@ speaking its stream-json protocol, parsed by the pure `ClaudeCodeStreamJsonParse
   and auth, hooks and CLAUDE.md are untouched.
 - **Tool and budget settings.** `AllowedTools`, `DisallowedTools`, `PermissionMode` and `MaxBudgetUsd` pass
   straight through.
+- **As a plain model.** `ClaudeCodeModelChatClient` (`ClaudeCodeAgentFactory.CreateModel`) is for a host that owns the
+  history and the tool loop (`redstar-agent`). Each call is one `StatelessClaudeCodeProcessRunner` run with the whole
+  conversation and the tool declarations on stdin, no built-in tools, no MCP and no session, in an empty folder.
+  - Tool calls come back as a `<tool_calls>[...]</tool_calls>` text block; an invalid one is asked for once more.
+  - `--settings` denies `Read`, because Claude Code otherwise attaches any file an `@path` in the prompt names, even
+    with `--tools ""`. Don't drop it: tool output is part of the prompt.
+- **Prompts go over stdin** (`ClaudeCodeProcessLauncher.RunAsync`), never as an argument: Windows caps a command line at
+  32,767 characters, and a leading `-` would be read as a flag.
 - **Facts are captured, not guessed.** Wire-format facts (flags, JSON shapes) were captured from a real
   `claude` run (noted in the remarks with the CLI version). Re-verify against the real CLI before changing
   them.
