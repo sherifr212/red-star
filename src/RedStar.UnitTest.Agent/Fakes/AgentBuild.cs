@@ -173,6 +173,11 @@ internal static class AgentBuild
                 continue; // a developer's keys and settings stay out of tests
             }
 
+            if (relative.StartsWith(".playwright", StringComparison.Ordinal))
+            {
+                continue; // the browser driver (~100 MB), which no process test uses
+            }
+
             var destination = Path.Combine(target, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             File.Copy(file, destination);

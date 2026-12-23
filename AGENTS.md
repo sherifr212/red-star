@@ -21,7 +21,7 @@ A .NET 10 toolkit for talking to LLM backends through one abstraction: the Micro
 | --- | --- | --- |
 | `src/RedStar.Base` | library | The provider factories, models clients, options, `ChatSession`, telemetry surface and inference logging. |
 | `src/RedStar.Cli` | `redstar` (`build/RedStar.Cli.exe`) | Spectre.Console chat CLI: one-shot or REPL, a streaming multi-box UI, and a `models` command. |
-| `src/RedStar.Agent` | `redstar-agent` (`build/agent/RedStar.Agent.exe`) | A [tape.systems](https://tape.systems/)-style agent: append-only tape, anchors, handoffs, views. By default an orchestrator that delegates work over A2A to sub-agent child processes of itself or to external A2A agents. It and its sub-agents work in the run's directory with confined workspace tools (`fs_*`, `shell_run`), and `redstar-agent ui` gives one run its own AG-UI web page. |
+| `src/RedStar.Agent` | `redstar-agent` (`build/agent/RedStar.Agent.exe`) | A [tape.systems](https://tape.systems/)-style agent: append-only tape, anchors, handoffs, views. By default an orchestrator that delegates work over A2A to sub-agent child processes of itself or to external A2A agents. It and its sub-agents work in the run's directory with confined workspace tools (`fs_*`, `shell_run`), and `redstar-agent ui` gives one run its own AG-UI web page. `redstar-agent meeting` attends a Teams meeting and keeps private notes. |
 | `src/RedStar.UnitTest` | tests | Tests for `RedStar.Base`. |
 | `src/RedStar.UnitTest.Cli` | tests | Tests for `RedStar.Cli`. |
 | `src/RedStar.UnitTest.Agent` | tests | Tests for `RedStar.Agent`. |
@@ -85,7 +85,7 @@ Build output goes to `build/` (CLI) and `build/agent/` (agent), not `bin/`. The 
 because each copies its own `appsettings*.json` next to its executable.
 
 A normal test run has 2 skipped tests: the live LM Studio MCP tests, which only run when
-`REDSTAR_LMSTUDIO_LIVE_KEY` and `REDSTAR_LMSTUDIO_LIVE_MODEL` are set. The agent's `Claude` tests (6) use the real
+`REDSTAR_LMSTUDIO_LIVE_KEY` and `REDSTAR_LMSTUDIO_LIVE_MODEL` are set. The agent's `Claude` tests (7) use the real
 `claude` CLI and a real Claude model (haiku, or `REDSTAR_CLAUDE_TEST_MODEL`): they run whenever `claude` is on
 PATH, take a minute or two and spend a little of the logged-in account's usage, and are skipped when it isn't on PATH or
 `REDSTAR_CLAUDE_TESTS=0`. They need `claude` to be logged in; a failure that says so is not a code problem.
@@ -122,6 +122,13 @@ flags on top. Provider settings live under `RedStar:Agents:<Provider>:*` (env va
 - When you add or rename a config key, update the template (`appsettings.json`), any sample file, and the README.
 - Nothing that talks to an external service may log, print or tag an API key. The CLI's startup box and
   telemetry report only whether a key is configured.
+
+## Meetings: the owner's rules
+
+`redstar-agent meeting` is bound by the owner's non-negotiable rules: its output stays on this machine, it is read only,
+it never interacts with the meeting, it serves only its owner, and it runs on Claude Code only. Read
+[Meeting rules](src/RedStar.Agent/AGENTS.md#meeting-rules) before touching `src/RedStar.Agent/Meetings` or
+`MeetingCommand`, and never change a rule without the owner's explicit decision.
 
 ## Conventions
 
@@ -174,7 +181,8 @@ flags on top. Provider settings live under `RedStar:Agents:<Provider>:*` (env va
 | adding a provider end to end | [Adding a provider](src/RedStar.Base/AGENTS.md#adding-a-provider) in the Base file |
 | upgrading MAF, `Microsoft.Extensions.*` or the A2A SDK | the [`maf-upgrade` skill](.agents/skills/maf-upgrade/SKILL.md) |
 
-Background material, not instructions: `plans/` (design plans) and `docs/reviews/` (past self-review reports).
+Background material, not instructions: `plans/` (design plans), `docs/reviews/` (past self-review reports) and
+`docs/research/` (what was looked up for a feature, with a manifest of the pages).
 
 ## About these files
 

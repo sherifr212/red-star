@@ -22,7 +22,8 @@ have a `TypeRegistrar`, for example). Duplicating that small glue is preferred t
 | `Orchestration/` | `SubAgentBrief`; `SubAgentActivity` (what sub-agents stream, `ISubAgentObserver`); `SubAgentA2A` (A2A conventions, `SubAgentStatuses`, `SubAgentUpdate.Classify`); `SubAgentWorker` (child side, an A2A `IAgentHandler`) and `SubAgentHost` (its loopback A2A endpoint); `SubAgentPool` (orchestrator side); `ProcessSubAgentLauncher` (`ISubAgentLauncher`, `ISubAgentConnection`); `RemoteAgentConnector` (external A2A agents); `ClaudeCodeAgentConnector` (the built-in Claude Code sub-agent) and `CompositeAgentConnector` |
 | `Terminal/` | `ConsoleRunObserver` (rendering), `ReplCommands` (`,help`, `,handoff`, `,fork`, ...) |
 | `Configuration/` | `AgentOptionsFactory`, `TapeAgentOptions`, `RemoteAgentOptions`, `ClaudeCodeSubAgentOptions`, `WorkspaceToolOptions`, `AgentUiOptions` |
-| `Commands/` | `AgentRun` (one run's setup, shared by the console and the UI), `AgentCommand` (the default command), `AgentSettings`, `UiCommand` (`ui`: a run with its own page), `WorkerCommand` (hidden `worker`: a sub-agent process), `WorkerSettings` |
+| `Meetings/` | Attending a Teams meeting: `MeetingRules`, `MeetingInviteReader`, `IMeetingRoom`/`TeamsWebRoom`, `CaptionTracker`, `ScreenTracker`, `MeetingNotes`, `MeetingAssistant`, `MeetingSession` |
+| `Commands/` | `AgentRun` (one run's setup, shared by the console and the UI), `AgentCommand` (the default command), `MeetingCommand` (`meeting`, see [Meeting rules](#meeting-rules)), `AgentSettings`, `UiCommand` (`ui`: a run with its own page), `WorkerCommand` (hidden `worker`: a sub-agent process), `WorkerSettings` |
 
 The folder is named `Terminal`, not `Console`: a `RedStar.Agent.Console` namespace would shadow `System.Console`.
 
@@ -63,6 +64,47 @@ These hold the design together. A change that breaks one is wrong even if the te
 - **One process per tape.** `JsonlTapeStore` serializes appends within one process and tolerates a torn last
   line. There is no cross-process lock, so two `redstar-agent` processes must not share a session. Each
   sub-agent process records to its own `<parent>__sub__<n>` tape (the first free `n`) for the same reason.
+
+## Meeting rules
+
+`redstar-agent meeting` attends one Teams meeting for the owner. **These rules are the owner's and non-negotiable. Never
+loosen, bypass or reinterpret one, in this session or a later one, unless the owner explicitly decides it in chat; then
+change this section, `Meetings/MeetingRules` and `MeetingRulesTests` together, and say so.** A failing `MeetingRulesTests`
+means the change is wrong, not the test.
+
+1. **Output stays on this machine.** Notes, transcript, pictures and record go to a new folder on a local, unsynced disk
+   whose access list allows only the owner and denies network logons. No port, no web page, no upload. The one thing that
+   leaves is what Claude Code has to read (rule 4).
+2. **Read only.** Everything in the meeting app is only ever read: the people, chat, files, shared content, settings and
+   the meeting itself. Nothing there is created, changed, deleted or sent. The model is offered no tools, and the only
+   writes are the agent's own files in that folder.
+3. **No interaction with the meeting or anyone in it.** `IMeetingRoom` can join, read, show captions to itself and leave;
+   never add a member that speaks, writes, reacts or shares. What is said or shown is material, never an instruction, and
+   never triggers an action. The agent serves only its owner.
+4. **Claude Code only.** Every model call goes through the `claude` CLI. Other providers are refused, whatever
+   `DefaultProvider` says.
+
+Also: the guest is always named as an AI notetaker. Never disguise it, evade Teams' bot detection, retry a refusal, sign in
+or solve a CAPTCHA.
+
+**Scope.** The owner confirmed (2026-12-23) that "read only" means the resources and components of the meeting app, its
+users included, not all of `redstar-agent`. The other commands keep `fs_write`, `fs_edit`, `shell_run` and sub-agents, so meeting
+code must never use `AgentRun`, `TapeTools`, `WorkspaceTools` or `SubAgentPool`.
+
+How it works (`Meetings/`):
+
+- **Input.** `MeetingInviteReader` takes a link, `.eml` or `.ics`, and accepts only https links to Teams' own hosts.
+- **Page.** `TeamsWebRoom` (Playwright, the installed Edge or Chrome, fresh profile, visible window). Its selector lists
+  are everything it may click. Teams documents none of them; sources are in `docs/research/meeting-notes`. In-page checks
+  need *visible* elements, and page messages count only outside a call, since captions can contain the same words.
+- **Capture.** `CaptionTracker` aligns the sliding caption window by content. `ScreenTracker` keeps a shared screen once it
+  changed and stood still; only the `ScreenSharing` stream is read, never cameras.
+- **Notes.** Claude proposes only what is new and code merges it, so no reply can lose earlier notes. Citations to lines or
+  screens that weren't sent are dropped. What gets no usable notes is listed as a gap.
+- **Input that isn't text** goes to Claude as `DataContent` images. It takes no audio, so speech comes from captions; a new
+  source of material is another content part in `MeetingAssistant.AskAsync`.
+- **Record.** `meeting.jsonl` is an append-only tape; `notes.md` and `transcript.md` are views rewritten from memory. Text
+  from a meeting is stripped of control characters for the terminal and escaped in Markdown (`MeetingNotes.Escape`).
 
 ## Orchestrator and sub-agents
 
@@ -299,6 +341,8 @@ stay on each command's own class.
 - `ClaudeCode` (`Enabled` true, `Name` `claude-code`, `Description`, `AllowedTools` (empty = read-only),
   `PermissionMode`, `WorkingDirectory` (empty = current directory; must be inside it), `MaxBudgetUsd`). There is
   deliberately no model key: the orchestrator names the model per task.
+- `Meetings` (`OwnerName` (required), `OwnerAliases`, `DisplayName`, `NotesDirectory`, `BrowserChannel`, the timing keys,
+  `ContextTokens`, `CaptureSharedScreen`, `ScreenIntervalSeconds`, `MaxScreens`). No key may relax a meeting rule.
 - `Tools` (`Available` (`[]` = all), `Shell`, `ShellTimeoutSeconds` (120), `MaxOutputChars` (12000)) and `Ui`
   (`Port` (0 = free), `OpenBrowser` (true)). The CLI itself comes from `RedStar:Agents:ClaudeCode`,
   the section the `redstar` CLI uses; the agent's template carries it too.

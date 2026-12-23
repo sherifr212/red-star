@@ -285,6 +285,7 @@ public sealed class AgentOptionsFactoryTests
         Assert.Empty(tape.ClaudeCode.AllowedTools); // a list in the template would merge by index with the user's
         Assert.True(configuration.GetSection("TapeAgent:Tools:ShellTimeoutSeconds").Exists(), $"{file} has no TapeAgent:Tools section");
         Assert.True(configuration.GetSection("TapeAgent:Ui:Port").Exists(), $"{file} has no TapeAgent:Ui section");
+        Assert.True(configuration.GetSection("TapeAgent:Meetings:OwnerName").Exists(), $"{file} has no TapeAgent:Meetings section");
         Assert.Empty(tape.Tools.Available); // empty = every tool; a list here would merge by index with the user's
     }
 

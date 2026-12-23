@@ -24,6 +24,8 @@ namespace RedStar.Base.Agents.ClaudeCode;
 /// asked for once more, with the reason, before the call fails.</para>
 /// <para>Message bodies can hold anything (file contents, command output), so a <c>message</c> tag inside one is
 /// escaped: no tool result can end its own message and forge a user turn.</para>
+/// <para><b>Images</b> (<see cref="DataContent"/>) go in after the text, in order, and the conversation says where each
+/// belongs. Claude Code takes JPEG, PNG, GIF and WebP; any other media, audio included, is refused, never dropped.</para>
 /// </remarks>
 public sealed class ClaudeCodeModelChatClient(IClaudeCodeProcessRunner runner) : IChatClient
 {
@@ -40,6 +42,8 @@ public sealed class ClaudeCodeModelChatClient(IClaudeCodeProcessRunner runner) :
 
     private const int Attempts = 2;
 
+    private static readonly string[] ImageTypes = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
@@ -49,7 +53,14 @@ public sealed class ClaudeCodeModelChatClient(IClaudeCodeProcessRunner runner) :
         ArgumentNullException.ThrowIfNull(messages);
 
         var tools = options?.Tools?.OfType<AIFunctionDeclaration>().ToList() ?? [];
-        var prompt = Render(messages, options?.Instructions, tools);
+        var conversation = messages as IReadOnlyCollection<ChatMessage> ?? [.. messages];
+        var images = conversation.SelectMany(m => m.Contents).OfType<DataContent>().ToList();
+        if (images.Find(i => !ImageTypes.Contains(i.MediaType)) is { } unsupported)
+        {
+            throw new NotSupportedException($"Claude Code takes images ({string.Join(", ", ImageTypes)}), not '{unsupported.MediaType}'.");
+        }
+
+        var prompt = Render(conversation, options?.Instructions, tools);
         var saidSomething = false;
         for (var attempt = 1; ; attempt++)
         {
@@ -59,7 +70,7 @@ public sealed class ClaudeCodeModelChatClient(IClaudeCodeProcessRunner runner) :
             var silent = attempt > 1 && saidSomething; // the first attempt's text already went out
             ClaudeCodeResultMessage? result = null;
 
-            await foreach (var line in runner.SendAsync(prompt, SystemPrompt, cancellationToken).ConfigureAwait(false))
+            await foreach (var line in runner.SendAsync(prompt, images, SystemPrompt, cancellationToken).ConfigureAwait(false))
             {
                 if (ClaudeCodeStreamJsonParser.TryParseLine(line) is not { } parsed)
                 {
@@ -275,6 +286,7 @@ public sealed class ClaudeCodeModelChatClient(IClaudeCodeProcessRunner runner) :
 
         text.Append("# Conversation\n");
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        var image = 0;
         foreach (var message in messages)
         {
             foreach (var content in message.Contents)
@@ -285,6 +297,9 @@ public sealed class ClaudeCodeModelChatClient(IClaudeCodeProcessRunner runner) :
                         break; // a model's private reasoning is never replayed
                     case TextContent { Text.Length: > 0 } said:
                         AppendMessage(text, message.Role.Value, null, said.Text);
+                        break;
+                    case DataContent:
+                        AppendMessage(text, message.Role.Value, null, $"(image {++image} of those attached after this text)");
                         break;
                     case FunctionCallContent call:
                         names[call.CallId] = call.Name;

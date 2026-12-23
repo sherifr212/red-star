@@ -36,6 +36,9 @@ internal static class TestCategories
     /// <summary>The run UI: the AG-UI event bridge and host.</summary>
     public const string AgUi = "AgUi";
 
+    /// <summary><c>Meetings/</c>: the owner's rules, invitations, captions, notes, and the Teams page in a real browser.</summary>
+    public const string Meetings = "Meetings";
+
     /// <summary><c>Terminal/</c>: console rendering.</summary>
     public const string Terminal = "Terminal";
 
@@ -58,7 +61,7 @@ internal static class TestCategories
     public const string Claude = "Claude";
 
     public static IReadOnlyList<string> All { get; } =
-        [Tapes, Context, Runtime, Orchestration, Tools, AgUi, Terminal, Configuration, Conventions, Processes, Claude];
+        [Tapes, Context, Runtime, Orchestration, Tools, AgUi, Meetings, Terminal, Configuration, Conventions, Processes, Claude];
 }
 
 [Trait(TestCategories.Name, TestCategories.Conventions)]

@@ -224,6 +224,43 @@ the page sends just your new message, and shows what the tape records. It speaks
 [AG-UI protocol](https://docs.ag-ui.com/) (`POST /api/run`, server-sent events), so another AG-UI client can drive
 the run too. One turn runs at a time; Cancel stops it, and Ctrl+C in the console stops the run and its sub-agents.
 
+## Attending a Teams meeting
+
+`redstar-agent meeting` joins a Microsoft Teams meeting you were invited to, takes private notes, and answers your
+questions in the terminal while it runs and afterwards.
+
+```
+dotnet run --project RedStar.Agent -- meeting "https://teams.microsoft.com/meet/..."
+dotnet run --project RedStar.Agent -- meeting "C:\Users\me\Downloads\invitation.eml"    # or .ics; joins at its start time
+```
+
+Before the first use:
+
+1. Sign in to Claude Code (`claude auth login`). Meetings run on Claude Code only.
+2. Set `TapeAgent:Meetings:OwnerName` to your name, and `OwnerAliases` to other names you are called.
+
+It joins in its own Edge window as a guest named "RedStar for *you* (AI notetaker)". **Someone has to admit it**: Teams holds
+detected bots in the lobby, possibly under "Suspected threats", and some organizations block them. If Teams asks for a code,
+enter it in that window. It reads live captions and what is shared on screen; it never captures cameras, records audio,
+speaks, writes or reacts.
+
+| Type | To get |
+| --- | --- |
+| a question | an answer from the transcript, the notes and the current screen, with its sources |
+| `,missed 15` | what happened in the last 15 minutes (10 without a number) |
+| `,mine` | your action items and where you were mentioned |
+| `,notes` | the notes so far |
+| `,suggest` | questions you could ask |
+| `,image C:\chart.png \| Is this what they mean?` | an answer about a picture of your own |
+| `,leave` / `,quit` | leave and finish the notes / and exit |
+
+Each meeting gets its own folder under `%LOCALAPPDATA%\RedStar\meetings`: `notes.md`, `transcript.md`, `screens\` and
+`meeting.jsonl`, the full record. Only your Windows account can open it, and not over the network. **Captions and shared
+screens are sent to Anthropic for Claude Code to process**; the notes themselves stay on your computer.
+
+Tell the other participants: recording or transcribing without consent is illegal in some places. Captions mishear, so
+check anything important against the transcript.
+
 ## Usage
 
 ```
@@ -256,7 +293,7 @@ Config is layered `appsettings.json` → `appsettings.local.json` → environmen
 
 - **Providers.** `RedStar:Agents:GoogleAI:*`, `RedStar:Agents:LMStudio:*`, `RedStar:Agents:OpenRouter:*`, `RedStar:Agents:Kilo:*`, `RedStar:Agents:IBMBob:*` and `RedStar:Agents:ClaudeCode:*` are the same sections and keys `redstar` reads. Endpoints, API keys, thinking effort, sampling and hosted tools are all set there.
 - **Provider choice.** `--agent` wins; without it, `TapeAgent:DefaultProvider` (`GoogleAI`, `LMStudio`, `OpenRouter`, `Kilo`, `IBMBob` or `ClaudeCode`) picks the provider; when that is empty too, GoogleAI. An unsupported value in either place is an error, not a silent fallback. `RedStar:Agent` (the CLI's key) is ignored. `--model` overrides the chosen provider's `DefaultModel`.
-- **Tape.** The `TapeAgent:*` section holds `DefaultProvider`, `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery`, `SystemPrompt`, `ShowReasoning`, `Ephemeral`, and the orchestration keys `Orchestrate`, `MaxSubAgents`, `SubAgentReplyMaxChars`, `SubAgentIdleTimeoutSeconds`, `RemoteAgents` (external A2A agents: `Name`, `Url`, `Description`, `ApiKey`, `AllowedHosts`) and `ClaudeCode` (the built-in Claude Code sub-agent), the workspace tools' `Tools` (`Available`, `Shell`, `ShellTimeoutSeconds`, `MaxOutputChars`), and the run page's `Ui` (`Port`, `OpenBrowser`).
+- **Tape.** The `TapeAgent:*` section holds `DefaultProvider`, `TapeDirectory`, `Session`, `MaxStepsPerRun`, `ContextBudgetTokens`, `AutoHandoff`, `AllowCrossSessionQuery`, `SystemPrompt`, `ShowReasoning`, `Ephemeral`, and the orchestration keys `Orchestrate`, `MaxSubAgents`, `SubAgentReplyMaxChars`, `SubAgentIdleTimeoutSeconds`, `RemoteAgents` (external A2A agents: `Name`, `Url`, `Description`, `ApiKey`, `AllowedHosts`) and `ClaudeCode` (the built-in Claude Code sub-agent), the workspace tools' `Tools` (`Available`, `Shell`, `ShellTimeoutSeconds`, `MaxOutputChars`), the run page's `Ui` (`Port`, `OpenBrowser`), and `Meetings` (see [Attending a Teams meeting](#attending-a-teams-meeting)).
 
 [`appsettings.local.sample.json`](appsettings.local.sample.json) is a commented reference copy of every setting: copy it to `appsettings.local.json` and fill in your values. `appsettings.local.json` is git-ignored (every `*.local.json` is, in `src/` and `build/`), so your keys stay on your machine. API keys can also come from the `RedStar__Agents__<Provider>__ApiKey` environment variables.
 

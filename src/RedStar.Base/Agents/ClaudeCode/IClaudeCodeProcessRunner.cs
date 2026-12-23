@@ -1,3 +1,5 @@
+using Microsoft.Extensions.AI;
+
 namespace RedStar.Base.Agents.ClaudeCode;
 
 /// <summary>
@@ -17,4 +19,14 @@ public interface IClaudeCodeProcessRunner : IAsyncDisposable
     /// a resumed/continuing turn would be redundant at best.
     /// </summary>
     IAsyncEnumerable<string> SendAsync(string userText, string? instructions, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The same with images after the text. Only a runner that sends stream-json input can carry them
+    /// (<see cref="StatelessClaudeCodeProcessRunner"/>); the others refuse rather than drop them.
+    /// </summary>
+    IAsyncEnumerable<string> SendAsync(
+        string userText, IReadOnlyList<DataContent> images, string? instructions, CancellationToken cancellationToken) =>
+        images.Count == 0
+            ? SendAsync(userText, instructions, cancellationToken)
+            : throw new NotSupportedException($"{GetType().Name} can't send images.");
 }

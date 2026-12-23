@@ -104,6 +104,9 @@ internal sealed class TapeAgentOptions
     /// <summary>The per-run web UI of <c>redstar-agent ui</c>.</summary>
     public AgentUiOptions Ui { get; set; } = new();
 
+    /// <summary>Attending a meeting (<c>redstar-agent meeting</c>).</summary>
+    public MeetingOptions Meetings { get; set; } = new();
+
     public string ResolveTapeDirectory() =>
         !string.IsNullOrWhiteSpace(TapeDirectory)
             ? Environment.ExpandEnvironmentVariables(TapeDirectory)

@@ -132,6 +132,36 @@ public sealed class ClaudeCodeModelChatClientTests
         Assert.Contains("Not logged in", ex.Message);
     }
 
+    [Fact]
+    public async Task Images_AreSentAfterTheText_InOrder_AndPlacedInTheConversation()
+    {
+        var runner = new Runner(["a chart"]);
+        var first = new DataContent(new byte[] { 1, 2, 3 }, "image/png");
+        var second = new DataContent(new byte[] { 4 }, "image/jpeg");
+
+        await CollectAsync(runner, [new(ChatRole.User, [new TextContent("S1:"), first, new TextContent("S2:"), second])], null);
+
+        Assert.Equal([first, second], runner.Images);
+        var prompt = Assert.Single(runner.Prompts);
+        Assert.True(prompt.IndexOf("S1:", StringComparison.Ordinal) < prompt.IndexOf("(image 1 of", StringComparison.Ordinal));
+        Assert.True(prompt.IndexOf("S2:", StringComparison.Ordinal) < prompt.IndexOf("(image 2 of", StringComparison.Ordinal));
+        Assert.Equal(
+            """{"type":"user","message":{"role":"user","content":[{"type":"text","text":"hi"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}}]}}""" + "\n",
+            StatelessClaudeCodeProcessRunner.UserMessage("hi", [first]));
+    }
+
+    [Fact]
+    public async Task MediaClaudeCodeCannotTake_IsRefused_NotDropped()
+    {
+        var runner = new Runner(["never"]);
+
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(
+            () => CollectAsync(runner, [new(ChatRole.User, [new TextContent("listen"), new DataContent(new byte[] { 1 }, "audio/wav")])], null));
+
+        Assert.Contains("audio/wav", ex.Message);
+        Assert.Empty(runner.Prompts);
+    }
+
     private static async Task<List<ChatResponseUpdate>> CollectAsync(Runner runner, ChatMessage[] messages, ChatOptions? options)
     {
         using var client = new ClaudeCodeModelChatClient(runner);
@@ -151,7 +181,16 @@ public sealed class ClaudeCodeModelChatClientTests
 
         public List<string> SystemPrompts { get; } = [];
 
+        public List<DataContent> Images { get; } = [];
+
         public string? Error { get; init; }
+
+        public IAsyncEnumerable<string> SendAsync(
+            string userText, IReadOnlyList<DataContent> images, string? instructions, CancellationToken cancellationToken)
+        {
+            Images.AddRange(images);
+            return SendAsync(userText, instructions, cancellationToken);
+        }
 
         public async IAsyncEnumerable<string> SendAsync(
             string userText, string? instructions, [EnumeratorCancellation] CancellationToken cancellationToken)
