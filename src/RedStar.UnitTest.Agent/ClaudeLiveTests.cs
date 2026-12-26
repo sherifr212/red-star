@@ -113,6 +113,24 @@ public sealed partial class ClaudeLiveTests
     }
 
     [ClaudeFact]
+    public async Task NoConfigurationAtAll_WorksOnFilesWithTheClaudeLoginAlone()
+    {
+        await UntilTheModelGetsItRightAsync(async () =>
+        {
+            var (folder, secret) = SecretFolder();
+            var environment = new Dictionary<string, string?> { ["TapeAgent__TapeDirectory"] = AgentBuild.NewTempFolder("tapes"), ["NO_COLOR"] = "1" };
+            var run = await AgentBuild.RunAsync(
+                ["-m", ClaudeCli.Model, "-p", "Do this yourself, without sub-agents: read secret.txt, then create copy.txt holding only the number in it."],
+                environment, timeout: Generous, workingDirectory: folder, executable: AgentBuild.ExecutableWithoutConfiguration);
+
+            Assert.True(run.ExitCode == 0, run.StandardError);
+            var copy = Path.Combine(folder, "copy.txt");
+            var written = File.Exists(copy) ? (await File.ReadAllTextAsync(copy)).Trim() : "(no copy.txt)";
+            return written == secret.ToString(CultureInfo.InvariantCulture) ? null : $"secret {secret}, copy.txt '{written}'";
+        });
+    }
+
+    [ClaudeFact]
     public async Task ClaudeCodeProvider_NeverAttachesAFileTheConversationMentions()
     {
         var (folder, secret) = SecretFolder();

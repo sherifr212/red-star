@@ -32,10 +32,10 @@ A .NET 10 toolkit for talking to LLM backends through one abstraction: the Micro
 | --- | --- | --- | --- | --- | --- |
 | `Unsloth` (CLI default) | OpenAI SDK, extra fields via `Patch` | Bearer key (empty allowed) | `GET /v1/models` | yes | no |
 | `LMStudio` | OpenAI SDK, or native `/api/v1/chat` when MCP plugins are on | optional | native `GET /api/v0/models` (load state, JIT loading) | yes | yes |
-| `GoogleAI` (agent default) | `Google.GenAI` SDK (not OpenAI-compatible) | key required | `GET v1beta/models` | yes | yes |
+| `GoogleAI` | `Google.GenAI` SDK (not OpenAI-compatible) | key required | `GET v1beta/models` | yes | yes |
 | `OpenRouter` | OpenAI SDK | key required | `GET /models` | yes | yes |
 | `Kilo` | OpenAI SDK | optional (free models are anonymous); config or a named env var | `GET /models` (public) | yes | yes |
-| `ClaudeCode` | `claude` CLI subprocess, stream-json | CLI login or API key | fixed alias catalog | yes | yes, as a stateless model; also as the external sub-agent `claude-code` |
+| `ClaudeCode` (agent default) | `claude` CLI subprocess, stream-json | CLI login or API key | fixed alias catalog | yes | yes, as a stateless model; also as the external sub-agent `claude-code` |
 | `IBMBob` | OpenAI SDK, `Authorization: Apikey` | key required (config or `IBM_BOB_API_KEY`) | `GET /model/info` (LiteLLM-shaped) | yes | yes |
 
 Provider names are the plain strings in `AgentNames` (matched case-insensitively), not an enum.
@@ -85,7 +85,7 @@ Build output goes to `build/` (CLI) and `build/agent/` (agent), not `bin/`. The 
 because each copies its own `appsettings*.json` next to its executable.
 
 A normal test run has 2 skipped tests: the live LM Studio MCP tests, which only run when
-`REDSTAR_LMSTUDIO_LIVE_KEY` and `REDSTAR_LMSTUDIO_LIVE_MODEL` are set. The agent's `Claude` tests (7) use the real
+`REDSTAR_LMSTUDIO_LIVE_KEY` and `REDSTAR_LMSTUDIO_LIVE_MODEL` are set. The agent's `Claude` tests (8) use the real
 `claude` CLI and a real Claude model (haiku, or `REDSTAR_CLAUDE_TEST_MODEL`): they run whenever `claude` is on
 PATH, take a minute or two and spend a little of the logged-in account's usage, and are skipped when it isn't on PATH or
 `REDSTAR_CLAUDE_TESTS=0`. They need `claude` to be logged in; a failure that says so is not a code problem.

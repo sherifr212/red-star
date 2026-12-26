@@ -116,7 +116,15 @@ internal sealed class ClaudeCodeAgentConnector : IRemoteAgentConnector, IDisposa
     /// The CLI's full path: <paramref name="cliPath"/> itself when it is a path to a file, else the first match on
     /// <paramref name="path"/> (PATH by default), trying each <c>PATHEXT</c> extension on Windows. Null when absent.
     /// </summary>
-    public static string? FindCli(string? cliPath, string? path = null, string? pathExtensions = null)
+    /// <remarks>
+    /// The plain name <c>claude</c> is also looked for in <c>~/.local/bin</c>, after PATH: Claude Code's native installer
+    /// puts it there and, on Windows, leaves adding that folder to PATH to the user.
+    /// </remarks>
+    /// <param name="cliPath">A name or a path; blank means <c>claude</c>.</param>
+    /// <param name="path">Replaces PATH, for tests; the home folder is then searched only when <paramref name="home"/> is given.</param>
+    /// <param name="pathExtensions">Replaces <c>PATHEXT</c>, for tests.</param>
+    /// <param name="home">Replaces the user's home folder, for tests.</param>
+    public static string? FindCli(string? cliPath, string? path = null, string? pathExtensions = null, string? home = null)
     {
         var name = string.IsNullOrWhiteSpace(cliPath) ? "claude" : Environment.ExpandEnvironmentVariables(cliPath.Trim());
         var extensions = OperatingSystem.IsWindows() && !Path.HasExtension(name)
@@ -130,8 +138,13 @@ internal sealed class ClaudeCodeAgentConnector : IRemoteAgentConnector, IDisposa
             return candidates.Select(Path.GetFullPath).FirstOrDefault(File.Exists);
         }
 
+        home ??= path is null ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : "";
+        string[] installed = home.Length > 0 && string.Equals(name, "claude", StringComparison.OrdinalIgnoreCase)
+            ? [Path.Combine(home, ".local", "bin")]
+            : [];
         return (path ?? Environment.GetEnvironmentVariable("PATH") ?? "")
             .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Concat(installed)
             .SelectMany(directory => candidates.Select(candidate => SafeCombine(directory, candidate)))
             .FirstOrDefault(file => file is not null && File.Exists(file));
     }

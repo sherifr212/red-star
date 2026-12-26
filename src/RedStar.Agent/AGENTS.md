@@ -329,7 +329,8 @@ stay on each command's own class.
 - **Sources.** It binds `appsettings.json`, then `appsettings.local.json`, then env vars, using the same
   `RedStar:Agents:{GoogleAI,LMStudio,OpenRouter,Kilo,IBMBob,ClaudeCode}` sections as `redstar`.
 - **`RedStar:Agent` is ignored,** so a `RedStar__Agent=Unsloth` set for the CLI can't leak in.
-- **Provider precedence:** `--agent`, then `TapeAgent:DefaultProvider`, then GoogleAI. Values are matched
+- **Provider precedence:** `--agent`, then `TapeAgent:DefaultProvider`, then ClaudeCode, the only provider that needs no
+  configuration (keep it so: a run with no `appsettings` file at all is tested). Values are matched
   case-insensitively against `SupportedAgents`. An unsupported value is an `ArgumentException` that names its
   source (the flag or the config key); there is never a silent fallback. A valid flag wins even when the config
   key is invalid.
@@ -371,7 +372,7 @@ The single place that switches on the provider. The runtime above it sees only a
 | OpenRouter | list, then `SelectDefault`; model must be listed | key required |
 | Kilo | list, then `SelectDefault`; model must be listed | no key (config or the variable `ApiKeyEnvironmentVariable` names): startup notes that only free models work |
 | IBMBob | list via `GET /model/info`, then `SelectDefault`; model must be listed | key required, from config or the `IBM_BOB_API_KEY` environment variable (which `worker` children inherit) |
-| ClaudeCode | none: `DefaultModel` goes to `claude --model`, empty for the CLI's default | no HTTP; `FindCli` must find the CLI or startup fails. `ClaudeCodeAgentFactory.CreateModel`, never `Create`: the whole view and the tool declarations go in one stateless run per step, and tool calls come back as text (see [Base's guide](../RedStar.Base/AGENTS.md#claude-code-agentsclaudecode)). `ClaudeAuthNote` warns when the login wouldn't be used |
+| ClaudeCode | none: `DefaultModel` goes to `claude --model`, empty for the CLI's default | the default provider. No HTTP; `FindCli` must find the CLI (PATH, then `~/.local/bin`) or startup fails. Being signed out only shows on the first turn, as an error naming `claude auth login`. `ClaudeCodeAgentFactory.CreateModel`, never `Create`: the whole view and the tool declarations go in one stateless run per step, and tool calls come back as text (see [Base's guide](../RedStar.Base/AGENTS.md#claude-code-agentsclaudecode)). `ClaudeAuthNote` warns when the login wouldn't be used |
 
 No tools and no `IDocumentStore` are passed to the factories. There is no Marten/Postgres dependency and no
 telemetry exporter here; the tape is the record.
@@ -392,7 +393,8 @@ the runner works headless (tests use `NullRunObserver`).
   stops the two apps' config files overwriting each other.
 - **Run.** `dotnet run --project RedStar.Agent -- -p "hello"`, or the VS Code launch configurations
   `RedStar Agent (...)`, which run from `build/agent`.
-- **Live smoke test with no key:** set `TapeAgent__Ephemeral=true` and `TapeAgent__DefaultProvider=Kilo`, then
+- **Live smoke test with no key:** set `TapeAgent__Ephemeral=true` and run `RedStar.Agent.exe -p "Reply with exactly: ok"`
+  for the default path, on your `claude` login. Without one, also set `TapeAgent__DefaultProvider=Kilo` and
   run `RedStar.Agent.exe -p "Reply with exactly: ok"`. It uses Kilo's free model and writes nothing to disk.
   It also exercises orchestration end to end: the sub-agent processes inherit both variables.
 - **Tests and child processes.** Most tests host real `SubAgentWorker`s (or scripted A2A handlers) in

@@ -140,6 +140,21 @@ public sealed class ClaudeCodeSubAgentTests
     }
 
     [Fact]
+    public void FindCli_AlsoLooksWhereTheNativeInstallerPutsClaude_AfterPath()
+    {
+        var name = OperatingSystem.IsWindows() ? "claude.exe" : "claude";
+        var home = AgentBuild.NewTempFolder("home");
+        var installed = Path.Combine(Directory.CreateDirectory(Path.Combine(home, ".local", "bin")).FullName, name);
+        File.WriteAllText(installed, "");
+        var onPath = Path.Combine(AgentBuild.NewTempFolder("cli"), name);
+        File.WriteAllText(onPath, "");
+
+        Assert.Equal(installed, ClaudeCodeAgentConnector.FindCli(" ", path: "", ".EXE", home), ignoreCase: OperatingSystem.IsWindows());
+        Assert.Equal(onPath, ClaudeCodeAgentConnector.FindCli("claude", Path.GetDirectoryName(onPath), ".EXE", home), ignoreCase: OperatingSystem.IsWindows());
+        Assert.Null(ClaudeCodeAgentConnector.FindCli("my-claude", path: "", ".EXE", home)); // another name was asked for on purpose
+    }
+
+    [Fact]
     public void ExternalAgentNames_MustBeUniqueAcrossConnectors()
     {
         var runners = new List<ScriptedClaudeRunner>();

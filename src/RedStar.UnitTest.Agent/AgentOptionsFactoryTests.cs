@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 
 using RedStar.Agent.Configuration;
 using RedStar.Base;
+using RedStar.Base.Agents.ClaudeCode;
 
 namespace RedStar.UnitTest.Agent;
 
@@ -14,11 +15,40 @@ public sealed class AgentOptionsFactoryTests
             .Build();
 
     [Fact]
-    public void DefaultsToGoogleAI_EvenWhenRedStarAgentIsConfiguredForTheCli()
+    public void DefaultsToClaudeCode_EvenWhenRedStarAgentIsConfiguredForTheCli()
     {
         var (options, _) = AgentOptionsFactory.Build(Config(("RedStar:Agent", "Unsloth")), new AgentOverrides());
 
-        Assert.Equal(AgentNames.GoogleAI, options.Agent);
+        Assert.Equal(AgentNames.ClaudeCode, options.Agent);
+    }
+
+    [Fact]
+    public void NoConfigurationFilesAtAll_StillGivesACompleteClaudeCodeSetup()
+    {
+        var empty = Directory.CreateTempSubdirectory("redstar-noconfig-");
+        try
+        {
+            // The flag only keeps a TapeAgent__DefaultProvider on the developer's machine out of this test.
+            var (options, tape) = AgentOptionsFactory.Build(new AgentOverrides(Agent: AgentOptionsFactory.DefaultAgent), empty.FullName);
+
+            Assert.Equal(AgentNames.ClaudeCode, options.Agent);
+            Assert.NotEmpty(tape.ResolveTapeDirectory());
+        }
+        finally
+        {
+            empty.Delete();
+        }
+
+        var claudeCode = AgentOptionsFactory.Build(Config(), new AgentOverrides()).Options.Agents.ClaudeCode;
+        Assert.Equal(("claude", "", ClaudeCodeAuthModes.CliLogin), (claudeCode.CliPath, claudeCode.DefaultModel, claudeCode.AuthMode));
+    }
+
+    [Fact]
+    public void AConfiguredKeyForAnotherProvider_DoesNotChangeTheDefault()
+    {
+        var (options, _) = AgentOptionsFactory.Build(Config(("RedStar:Agents:GoogleAI:ApiKey", "a-key")), new AgentOverrides());
+
+        Assert.Equal(AgentNames.ClaudeCode, options.Agent);
     }
 
     [Theory]
@@ -55,7 +85,7 @@ public sealed class AgentOptionsFactoryTests
             ("RedStar:Agents:GoogleAI:HostedTools:googleSearch", "true"),
             ("RedStar:Agents:LMStudio:DefaultModel", "lm-config"));
 
-        var (options, _) = AgentOptionsFactory.Build(config, new AgentOverrides(Model: "gemini-flag"));
+        var (options, _) = AgentOptionsFactory.Build(config, new AgentOverrides(Agent: "GoogleAI", Model: "gemini-flag"));
 
         Assert.Equal("from-config", options.Agents.GoogleAI.ApiKey);
         Assert.Equal("gemini-flag", options.Agents.GoogleAI.DefaultModel);
@@ -168,11 +198,11 @@ public sealed class AgentOptionsFactoryTests
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
-    public void BlankDefaultProviderKey_FallsBackToGoogleAI(string configured)
+    public void BlankDefaultProviderKey_FallsBackToClaudeCode(string configured)
     {
         var (options, _) = AgentOptionsFactory.Build(Config(("TapeAgent:DefaultProvider", configured)), new AgentOverrides());
 
-        Assert.Equal(AgentNames.GoogleAI, options.Agent);
+        Assert.Equal(AgentNames.ClaudeCode, options.Agent);
     }
 
     [Theory]
@@ -256,7 +286,7 @@ public sealed class AgentOptionsFactoryTests
 
         var (options, tape) = AgentOptionsFactory.Build(configuration, new AgentOverrides());
 
-        Assert.Equal(AgentNames.GoogleAI, options.Agent);
+        Assert.Equal(AgentNames.ClaudeCode, options.Agent);
         Assert.Equal("", tape.DefaultProvider);
         Assert.False(string.IsNullOrEmpty(options.Agents.GoogleAI.DefaultModel));
         Assert.Equal("openrouter/auto", options.Agents.OpenRouter.DefaultModel);

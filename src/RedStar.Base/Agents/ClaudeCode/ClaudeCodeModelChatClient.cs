@@ -81,8 +81,7 @@ public sealed class ClaudeCodeModelChatClient(IClaudeCodeProcessRunner runner) :
                 {
                     if (final.IsError)
                     {
-                        throw new ClaudeCodeProcessException(
-                            0, $"claude reported an error (subtype '{final.Subtype ?? "unknown"}'): {final.ResultText ?? "no details"}");
+                        throw ClaudeCodeProcessException.FromResult(final);
                     }
 
                     result = final;

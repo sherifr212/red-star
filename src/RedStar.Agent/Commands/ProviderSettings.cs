@@ -14,10 +14,10 @@ namespace RedStar.Agent.Commands;
 internal abstract class ProviderSettings : CommandSettings
 {
     [CommandOption("--agent")]
-    [Description("Model provider: GoogleAI (default), LMStudio, OpenRouter, Kilo, IBMBob, ClaudeCode (the claude CLI and its login, no API key).")]
+    [Description("Model provider: ClaudeCode (default: the claude CLI and its login, no API key), GoogleAI, LMStudio, OpenRouter, Kilo, IBMBob.")]
     public string? Agent { get; set; }
 
     [CommandOption("-m|--model")]
-    [Description("Override the provider's default model id.")]
+    [Description("Override the provider's default model id (ClaudeCode: sonnet, opus, haiku, fable or a full id).")]
     public string? Model { get; set; }
 }

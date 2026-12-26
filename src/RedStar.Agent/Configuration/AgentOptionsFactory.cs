@@ -25,7 +25,13 @@ internal sealed record AgentOverrides(string? Agent = null, string? Model = null
 internal static class AgentOptionsFactory
 {
     /// <summary>The provider used when neither <c>--agent</c> nor <c>TapeAgent:DefaultProvider</c> is set.</summary>
-    public const string DefaultAgent = AgentNames.GoogleAI;
+    /// <remarks>
+    /// Claude Code, because it is the only provider that needs no configuration at all: the <c>claude</c> CLI is found
+    /// on its own and brings its login and default model. Every other one needs a key, a server or a model id, so a
+    /// first run without any <c>appsettings</c> file would fail. A configured key never changes this: the provider is
+    /// always chosen by name.
+    /// </remarks>
+    public const string DefaultAgent = AgentNames.ClaudeCode;
 
     /// <summary>
     /// Providers this agent can run on. A new provider is a new entry here plus a branch in

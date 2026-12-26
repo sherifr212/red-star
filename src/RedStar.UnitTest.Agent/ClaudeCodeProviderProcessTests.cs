@@ -34,6 +34,43 @@ public sealed class ClaudeCodeProviderProcessTests
     }
 
     [Fact]
+    public async Task NoConfigurationAndNoFlags_RunsOnTheClaudeCliFoundOnPath_WorkersIncluded()
+    {
+        const string delegation =
+            "<tool_calls>[{\"name\":\"subagent_delegate\",\"arguments\":{\"tasks\":[{\"name\":\"word\",\"objective\":\"Say the word.\"," +
+            "\"context\":\"none\",\"output_contract\":\"one word\",\"provider\":\"ClaudeCode\",\"model\":\"haiku\"}]}}]</tool_calls>";
+        var claude = new FakeClaudeCli(
+            ("You are a SUB-AGENT", "pelican"),
+            ("<result id=", "The sub-agent said pelican."),
+            ("", delegation));
+
+        var run = await AgentBuild.RunAsync(
+            ["-p", "Delegate it."], BareEnvironment(claude), workingDirectory: AgentBuild.NewTempFolder("claude-work"),
+            executable: AgentBuild.ExecutableWithoutConfiguration);
+
+        Assert.True(run.ExitCode == 0, run.StandardError);
+        Assert.Equal("The sub-agent said pelican.", run.StandardOutput.Trim());
+        Assert.Contains("ClaudeCode (CLI default model)", run.StandardError.ReplaceLineEndings(" "));
+        Assert.Equal(3, claude.Requests.Count);
+        Assert.All(claude.Requests, r => Assert.Equal(
+            r.Request.Contains("You are a SUB-AGENT", StringComparison.Ordinal), r.Arguments.Contains("--model", StringComparison.Ordinal))); // the agent leaves it to the CLI
+    }
+
+    [Fact]
+    public async Task SignedOutCli_FailsTheTurn_SayingHowToSignIn()
+    {
+        var run = await AgentBuild.RunAsync(
+            ["-p", "hi"], BareEnvironment(FakeClaudeCli.SignedOut()), executable: AgentBuild.ExecutableWithoutConfiguration);
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Empty(run.StandardOutput.Trim());
+        var error = string.Join(' ', run.StandardError.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("Not logged in", error);
+        Assert.Contains("claude auth login", error);
+        Assert.DoesNotContain("exited with code 0", error);
+    }
+
+    [Fact]
     public async Task Orchestrator_DelegatesToAWorkerOnClaudeCode_WhichInheritsTheEnvironmentsSettings()
     {
         const string delegation =
@@ -65,7 +102,17 @@ public sealed class ClaudeCodeProviderProcessTests
         Assert.Equal(1, run.ExitCode);
         Assert.Contains("claude CLI was not found", run.StandardError.ReplaceLineEndings(" "));
         Assert.Contains("claude auth login", run.StandardError.ReplaceLineEndings(" ").Replace("  ", " "));
+        Assert.Contains("GoogleAI, LMStudio", run.StandardError.ReplaceLineEndings(" ").Replace("  ", " ")); // and what else could run
     }
+
+    /// <summary>What a user with nothing configured has: <c>claude</c> on PATH. The tape folder is the one setting, so
+    /// the test leaves the developer's own tapes alone.</summary>
+    private static Dictionary<string, string?> BareEnvironment(FakeClaudeCli claude) => new()
+    {
+        ["PATH"] = Path.GetDirectoryName(claude.Path) + Path.PathSeparator + System.Environment.GetEnvironmentVariable("PATH"),
+        ["TapeAgent__TapeDirectory"] = AgentBuild.NewTempFolder("tapes"),
+        ["NO_COLOR"] = "1",
+    };
 
     private static Dictionary<string, string?> Environment(FakeClaudeCli claude)
     {

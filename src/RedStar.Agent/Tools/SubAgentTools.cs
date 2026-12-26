@@ -189,7 +189,7 @@ internal sealed partial class SubAgentTools
             $"recently used first, to make room); replies are capped at {_pool.Options.ReplyMaxChars} characters. " +
             "You choose what each sub-agent runs on: a local sub-agent needs 'provider' (one of " +
             $"{string.Join(", ", _pool.Options.EffectiveProviders)}) and 'model'; it never inherits yours" +
-            (_pool.Options.Host.Length > 0 ? $" (you run on {_pool.Options.Host})" : "") + "." +
+            (_pool.Options.Host.Length > 0 ? $" (you run on {_pool.Options.Host}; another provider works only if its key or server is configured, so when unsure use yours)" : "") + "." +
             ClaudeProviderNote() +
             ToolsNote() +
             ExternalAgentsNote(),

@@ -14,11 +14,16 @@ internal sealed record AgentRun(int ExitCode, string StandardOutput, string Stan
 /// </summary>
 internal static class AgentBuild
 {
-    private static readonly Lazy<string> Folder = new(CopyBuild);
+    private static readonly Lazy<string> Folder = new(() => CopyBuild(withConfiguration: true));
+    private static readonly Lazy<string> BareFolder = new(() => CopyBuild(withConfiguration: false));
 
     /// <summary>The isolated copy's apphost (<c>RedStar.Agent.exe</c> on Windows).</summary>
-    public static string Executable =>
-        Path.Combine(Folder.Value, OperatingSystem.IsWindows() ? "RedStar.Agent.exe" : "RedStar.Agent");
+    public static string Executable => InFolder(Folder.Value);
+
+    /// <summary>The same build without any <c>appsettings</c> file, not even the tracked one.</summary>
+    public static string ExecutableWithoutConfiguration => InFolder(BareFolder.Value);
+
+    private static string InFolder(string folder) => Path.Combine(folder, OperatingSystem.IsWindows() ? "RedStar.Agent.exe" : "RedStar.Agent");
 
     /// <summary>A fresh, empty folder under the test run's temp area (tapes, working files).</summary>
     public static string NewTempFolder(string purpose)
@@ -47,11 +52,13 @@ internal static class AgentBuild
 
     /// <summary>Runs the agent with <paramref name="arguments"/>, optional stdin lines, and the given environment.</summary>
     /// <param name="workingDirectory">Where the agent runs, which is its workspace; null for the build folder.</param>
+    /// <param name="executable"><see cref="Executable"/> by default, or <see cref="ExecutableWithoutConfiguration"/>.</param>
     public static async Task<AgentRun> RunAsync(
         IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string?> environment, IReadOnlyList<string>? stdinLines = null,
-        TimeSpan? timeout = null, string? workingDirectory = null)
+        TimeSpan? timeout = null, string? workingDirectory = null, string? executable = null)
     {
-        var startInfo = new ProcessStartInfo(Executable)
+        executable ??= Executable;
+        var startInfo = new ProcessStartInfo(executable)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -61,7 +68,7 @@ internal static class AgentBuild
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
             StandardInputEncoding = new UTF8Encoding(false),
-            WorkingDirectory = workingDirectory ?? Path.GetDirectoryName(Executable)!,
+            WorkingDirectory = workingDirectory ?? Path.GetDirectoryName(executable)!,
         };
         foreach (var argument in arguments)
         {
@@ -153,7 +160,7 @@ internal static class AgentBuild
         }
     }
 
-    private static string CopyBuild()
+    private static string CopyBuild(bool withConfiguration)
     {
         var source = typeof(AgentBuild).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .Single(a => a.Key == "RedStarAgentBuildDirectory").Value!;
@@ -171,6 +178,11 @@ internal static class AgentBuild
             if (relative.EndsWith(".local.json", StringComparison.OrdinalIgnoreCase))
             {
                 continue; // a developer's keys and settings stay out of tests
+            }
+
+            if (!withConfiguration && relative.StartsWith("appsettings", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
             }
 
             if (relative.StartsWith(".playwright", StringComparison.Ordinal))

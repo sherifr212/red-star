@@ -122,6 +122,18 @@ public sealed class ClaudeCodeModelChatClientTests
         Assert.Equal(2, runner.Prompts.Count);
     }
 
+    [Theory]
+    [InlineData("Not logged in \u00b7 Please run /login", true)]
+    [InlineData("Credit balance is too low", false)]
+    public async Task ErrorResult_SaysHowToSignIn_OnlyWhenThatIsTheProblem(string reported, bool signIn)
+    {
+        var ex = await Assert.ThrowsAsync<ClaudeCodeProcessException>(() =>
+            new ClaudeCodeModelChatClient(new Runner() { Error = reported }).GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]));
+
+        Assert.StartsWith("claude reported an error: " + reported, ex.Message);
+        Assert.Equal(signIn, ex.Message.Contains("claude auth login", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task ErrorResult_FailsWithClaudesOwnReason()
     {

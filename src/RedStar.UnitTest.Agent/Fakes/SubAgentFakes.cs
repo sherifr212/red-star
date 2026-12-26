@@ -197,6 +197,7 @@ internal sealed class ScriptedTurn(int index, int number, string prompt, TaskUpd
 /// </summary>
 internal sealed class ScriptedSubAgentLauncher(Func<ScriptedTurn, Task> script) : ISubAgentLauncher
 {
+    private readonly List<int> _launched = [];
     private int _next;
 
     /// <summary>A launcher that answers a brief with its task name and a follow-up with <c>follow:&lt;text&gt;</c>.</summary>
@@ -216,9 +217,13 @@ internal sealed class ScriptedSubAgentLauncher(Func<ScriptedTurn, Task> script) 
         var connection = await InMemoryA2AConnection.StartAsync(new ScriptedHandler(index, script, kill.Token), tapeName, kill);
         lock (Connections)
         {
-            Connections.Add(connection);
-            LaunchedTapes.Add(tapeName);
-            LaunchedModels.Add((provider, model));
+            // Parallel launches can finish starting in any order; list them in the order they were asked for,
+            // so Connections[i] is always the sub-agent whose turns have Index i.
+            var position = _launched.Count(i => i < index);
+            _launched.Insert(position, index);
+            Connections.Insert(position, connection);
+            LaunchedTapes.Insert(position, tapeName);
+            LaunchedModels.Insert(position, (provider, model));
         }
 
         return connection;

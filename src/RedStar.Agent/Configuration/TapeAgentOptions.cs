@@ -11,7 +11,7 @@ internal sealed class TapeAgentOptions
 
     /// <summary>
     /// The provider to use when <c>--agent</c> isn't passed: one of <c>GoogleAI</c>, <c>LMStudio</c>,
-    /// <c>OpenRouter</c>, <c>Kilo</c>, <c>IBMBob</c>, <c>ClaudeCode</c> (case-insensitive). Empty means GoogleAI. <c>--agent</c> still wins over it.
+    /// <c>OpenRouter</c>, <c>Kilo</c>, <c>IBMBob</c>, <c>ClaudeCode</c> (case-insensitive). Empty means ClaudeCode. <c>--agent</c> still wins over it.
     /// </summary>
     public string DefaultProvider { get; set; } = "";
 

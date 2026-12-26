@@ -92,7 +92,7 @@
                 "IBMBob",
                 "ClaudeCode"
             ],
-            "default": "GoogleAI"
+            "default": "ClaudeCode"
         },
         {
             "id": "redstarAgentArgs",

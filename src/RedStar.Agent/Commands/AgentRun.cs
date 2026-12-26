@@ -128,6 +128,13 @@ internal sealed class AgentRun : IAsyncDisposable
                     $"environment variable (RedStar:Agents:{Markup.Escape(options.Agent)}:ApiKeyEnvironmentVariable).[/]");
             }
 
+            if (string.Equals(options.Agent, AgentNames.ClaudeCode, StringComparison.OrdinalIgnoreCase))
+            {
+                // The default provider, so this may be the first thing a new user sees: say there are others.
+                var others = AgentOptionsFactory.SupportedAgents.Where(a => a != AgentNames.ClaudeCode);
+                err.MarkupLine($"[grey]To run without Claude Code, pick another provider with --agent or TapeAgent:DefaultProvider: {string.Join(", ", others)}.[/]");
+            }
+
             return null;
         }
 

@@ -14,10 +14,15 @@ internal sealed class FakeClaudeCli
     /// <param name="rules">Marker (plain ASCII without quotes) and the text Claude answers with. The last one is the
     /// fallback and its marker is ignored.</param>
     public FakeClaudeCli(params (string Marker, string Answer)[] rules)
+        : this(rules, Lines)
+    {
+    }
+
+    private FakeClaudeCli((string Marker, string Answer)[] rules, Func<string, string> lines)
     {
         for (var i = 0; i < rules.Length; i++)
         {
-            File.WriteAllText(System.IO.Path.Combine(_folder, $"answer{i}.jsonl"), Lines(rules[i].Answer));
+            File.WriteAllText(System.IO.Path.Combine(_folder, $"answer{i}.jsonl"), lines(rules[i].Answer));
         }
 
         var last = rules.Length - 1;
@@ -44,6 +49,11 @@ internal sealed class FakeClaudeCli
             File.SetUnixFileMode(Path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
     }
+
+    /// <summary>One that answers every request as <c>claude</c> does when nobody is signed in (as seen from 2.1.358).</summary>
+    public static FakeClaudeCli SignedOut() => new(
+        [("", "Not logged in · Please run /login")],
+        text => JsonSerializer.Serialize(new { type = "result", subtype = "success", is_error = true, result = text }) + "\n");
 
     public string Path { get; }
 

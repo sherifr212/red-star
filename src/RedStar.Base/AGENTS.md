@@ -291,6 +291,8 @@ speaking its stream-json protocol, parsed by the pure `ClaudeCodeStreamJsonParse
     with `--tools ""`. Don't drop it: tool output is part of the prompt.
   - Images (`DataContent`, JPEG/PNG/GIF/WebP) switch the run to `--input-format stream-json`, one user message with a text
     block and base64 image blocks. Other media, audio included, throws. The other two runners refuse images.
+- **Failures.** A `result` line with `is_error` becomes `ClaudeCodeProcessException.FromResult`. Being signed out arrives
+  that way (subtype `success`, text "Please run /login"), so the message adds `claude auth login`.
 - **Prompts go over stdin** (`ClaudeCodeProcessLauncher.RunAsync`), never as an argument: Windows caps a command line at
   32,767 characters, and a leading `-` would be read as a flag.
 - **Facts are captured, not guessed.** Wire-format facts (flags, JSON shapes) were captured from a real

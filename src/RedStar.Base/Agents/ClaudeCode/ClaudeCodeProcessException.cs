@@ -13,8 +13,25 @@ public sealed class ClaudeCodeProcessException(int exitCode, string standardErro
 
     public string StandardError { get; } = standardError;
 
+    /// <summary>
+    /// The failure a run reported in its <c>result</c> line. Being signed out arrives this way too, with subtype
+    /// <c>success</c> and advice to run <c>/login</c>, a command only Claude Code's own prompt has, so the message adds
+    /// the shell command that does the same.
+    /// </summary>
+    internal static ClaudeCodeProcessException FromResult(ClaudeCodeResultMessage result)
+    {
+        var text = string.IsNullOrWhiteSpace(result.ResultText) ? "no details" : result.ResultText.Trim();
+        var subtype = result.Subtype is null or "success" ? "" : $" ({result.Subtype})";
+        var login = text.Contains("/login", StringComparison.Ordinal)
+            ? " -- sign in by running `claude auth login` in an ordinary terminal, then try again."
+            : "";
+        return new ClaudeCodeProcessException(0, $"claude reported an error{subtype}: {text}{login}");
+    }
+
     private static string BuildMessage(int exitCode, string standardError) =>
         string.IsNullOrWhiteSpace(standardError)
             ? $"claude exited with code {exitCode} and no error output."
-            : $"claude exited with code {exitCode}: {standardError.Trim()}";
+            : exitCode == 0
+                ? standardError.Trim() // the process itself was fine; the text says what went wrong
+                : $"claude exited with code {exitCode}: {standardError.Trim()}";
 }
