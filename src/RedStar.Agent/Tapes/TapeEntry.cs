@@ -44,6 +44,9 @@ internal static class TapeEventNames
     public const string Correction = "correction";
     public const string Fork = "fork";
     public const string Merge = "merge";
+
+    /// <summary>The orchestrator's plan (<c>plan_update</c>): <c>data.items</c>, the whole plan each time.</summary>
+    public const string Plan = "plan";
 }
 
 /// <summary>

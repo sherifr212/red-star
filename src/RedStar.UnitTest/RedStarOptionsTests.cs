@@ -349,6 +349,7 @@ public class RedStarOptionsTests
         Assert.Equal(ClaudeCodeAuthModes.CliLogin, claudeCode.AuthMode);
         Assert.Equal("", claudeCode.ApiKey);
         Assert.False(claudeCode.Bare);
+        Assert.False(claudeCode.StrictMcpConfig); // the redstar CLI keeps the user's MCP servers unless told otherwise
         Assert.Equal("", claudeCode.DefaultModel);
         Assert.Equal(ClaudeCodeProcessModes.PerTurn, claudeCode.ProcessMode);
         Assert.Equal("", claudeCode.WorkingDirectory);
@@ -446,6 +447,17 @@ public class RedStarOptionsTests
 
         Assert.Equal("original-claude", result.Agents.ClaudeCode.CliPath);
         Assert.True(result.Agents.ClaudeCode.Bare);
+    }
+
+    [Fact]
+    public void ApplyOverrides_WithAgentClaudeCode_KeepsStrictMcpConfig()
+    {
+        var original = new RedStarOptions();
+        original.Agents = original.Agents with { ClaudeCode = original.Agents.ClaudeCode with { StrictMcpConfig = true } };
+
+        var result = original.ApplyOverrides(agent: AgentNames.ClaudeCode, claudeCode: new ClaudeCodeOverrides(Bare: true));
+
+        Assert.True(result.Agents.ClaudeCode.StrictMcpConfig);
     }
 
     /// <summary>Proves <c>Bare: false</c> is a real, applied override distinct from "not passed" -- unlike

@@ -29,10 +29,12 @@ public static class KiloAgentFactory
     /// <see cref="KiloHttpClient"/>, whose registration carries a <see cref="ConditionalAuthHandler"/>).
     /// Unlike OpenRouter, an empty <see cref="KiloAgentOptions.ApiKey"/> is allowed: Kilo serves its free models
     /// anonymously, so the placeholder credential is sent and stripped by that handler; a paid model then fails
-    /// with Kilo's own 401. <paramref name="instructions"/> becomes the agent's system prompt.
+    /// with Kilo's own 401. The key may also come from <see cref="KiloAgentOptions.ApiKeyEnvironmentVariable"/>
+    /// (see <see cref="KiloHeaders.ResolveApiKey"/>). <paramref name="instructions"/> becomes the agent's system prompt.
     /// </summary>
+    /// <param name="getEnvironmentVariable">Lookup override for tests; defaults to the process environment.</param>
     public static AIAgent Create(HttpClient httpClient, RedStarOptions options, string modelId, string? instructions = null,
-        IDocumentStore? documentStore = null)
+        IDocumentStore? documentStore = null, Func<string, string?>? getEnvironmentVariable = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentNullException.ThrowIfNull(options);
@@ -54,7 +56,7 @@ public static class KiloAgentFactory
         }
 
         var credential = new ApiKeyCredential(
-            !string.IsNullOrEmpty(kilo.ApiKey) ? kilo.ApiKey : ConditionalAuthHandler.NoAuthPlaceholder);
+            KiloHeaders.ResolveApiKey(kilo, getEnvironmentVariable) ?? ConditionalAuthHandler.NoAuthPlaceholder);
         var openAiClient = new OpenAIClient(credential, clientOptions);
 
         var chatOptions = CreateChatOptions();

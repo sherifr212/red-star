@@ -124,7 +124,8 @@ pipeable.
 ## Dependency injection and hosting (`Program.cs`)
 
 - **HttpClients.** Each HTTP provider has a typed client, `services.AddHttpClient<T>()`. `ConditionalAuthHandler`
-  is attached for Unsloth, LM Studio and Kilo, the providers where an empty key is allowed.
+  is attached for Unsloth, LM Studio and Kilo, the providers where an empty key is allowed. IBM Bob, like
+  OpenRouter, has none: its key is required, and may come from the `IBM_BOB_API_KEY` environment variable.
 - **Commands.** `ChatCommand` and `ModelsCommand` are transient; `TypeRegistrar` and `TypeResolver` bridge DI
   into Spectre.
 - **Cancellation.** Ctrl+C cancels one `CancellationTokenSource`. Spectre (0.55+) passes that token to every

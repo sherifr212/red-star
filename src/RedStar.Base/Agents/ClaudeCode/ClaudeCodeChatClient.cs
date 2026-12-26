@@ -45,8 +45,7 @@ public sealed class ClaudeCodeChatClient(IClaudeCodeProcessRunner runner) : ICha
             {
                 if (result.IsError)
                 {
-                    throw new ClaudeCodeProcessException(
-                        0, $"claude reported an error (subtype '{result.Subtype ?? "unknown"}'): {result.ResultText ?? "no details"}");
+                    throw ClaudeCodeProcessException.FromResult(result);
                 }
 
                 var resultUpdate = new ChatResponseUpdate(ChatRole.Assistant, (string?)null) { RawRepresentation = parsed.RawJson };

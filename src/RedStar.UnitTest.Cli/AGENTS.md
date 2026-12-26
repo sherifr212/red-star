@@ -30,7 +30,7 @@ Referencing `RedStar.Cli` copies its `appsettings.json` and, on a dev machine, t
 | --- | --- |
 | `ChatCommandHandlerTests` | `ChatCommandHandler.RunAsync`'s one-shot path: model-resolution outcomes (none loaded, configured but not loaded, ambiguous, implicit single, LM Studio JIT), per-provider default-model routing, the injected response extractor driving the `Searching` stage, `StageDuration` recorded once per stage occurrence, and the unterminated-code-fence Markdown fallback |
 | `StageBoxTests` | `StageBox` rendering: the tokens/speed footer on first and "(cont'd)" boxes (a regression test) and when no usage arrived, and sequential searches kept in order |
-| `AgentConfigurationResolverTests` | `ActiveAgentSettings` resolution (today only GoogleAI's enabled hosted tools; other providers are untested here) |
+| `AgentConfigurationResolverTests` | `ActiveAgentSettings` resolution: GoogleAI's enabled hosted tools, and IBM Bob's and Kilo's keys from config or their named environment variable (test-only variable names) |
 | `GoogleAIHostedToolsBindingTests` | Case-insensitive `HostedTools` binding from JSON (a regression test) |
 
 `RunAsync` is tested through its injection parameters, never through DI or Spectre:

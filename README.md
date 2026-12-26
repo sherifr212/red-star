@@ -9,8 +9,8 @@ At its core is `RedStar.Base`, a client library that wraps the official [`OpenAI
 The repository is structured into these projects:
 
 - **`RedStar.Cli`**: A rich command-line client (`redstar` executable) offering interactive REPL sessions or one-shot chats. It features a multi-box streaming console UI that renders reasoning, tool status, web search hits, and answers live as they stream in.
-- **`RedStar.Agent`**: A tape-based agent (`redstar-agent` executable) built on the [tape + anchor + handoff](https://tape.systems/) context model: an append-only tape of facts per session, phase anchors, handoffs, and context views assembled from the latest anchor. Runs on Google AI by default (or the provider named by `TapeAgent:DefaultProvider`), or LM Studio / OpenRouter / Kilo with `--agent`; the command line takes only the provider and model, everything else comes from configuration. See [`src/RedStar.Agent/README.md`](src/RedStar.Agent/README.md).
-- **`RedStar.Base`**: The core client library housing multiple agents (`Unsloth`, `LMStudio`, `ClaudeCode`, `GoogleAI`, `OpenRouter`, `Kilo`), chat sessions, model resolution, telemetry, and configuration.
+- **`RedStar.Agent`**: A tape-based agent (`redstar-agent` executable) built on the [tape + anchor + handoff](https://tape.systems/) context model: an append-only tape of facts per session, phase anchors, handoffs, and context views assembled from the latest anchor. By default it is an orchestrator: it plans the request and delegates work items, in parallel or in series, over the [A2A protocol](https://a2a-protocol.org/) to sub-agent processes of itself or to external A2A agents you configure. Runs on Claude Code by default (your `claude` login: no API key, no configuration), or the provider named by `TapeAgent:DefaultProvider`, or Google AI / LM Studio / OpenRouter / Kilo / IBM Bob with `--agent`; the command line takes only the provider and model, everything else comes from configuration. See [`src/RedStar.Agent/README.md`](src/RedStar.Agent/README.md).
+- **`RedStar.Base`**: The core client library housing multiple agents (`Unsloth`, `LMStudio`, `ClaudeCode`, `GoogleAI`, `OpenRouter`, `Kilo`, `IBMBob`), chat sessions, model resolution, telemetry, and configuration.
 
 ## Features
 
@@ -20,7 +20,8 @@ The repository is structured into these projects:
   - `GoogleAI`: Talks to Google's Gemini models via the native `Google.GenAI` .NET SDK (not an OpenAI-compatible shim), so Gemini-specific behavior like thinking-mode reasoning output round-trips correctly.
   - `ClaudeCode`: Drives the local `claude` subprocess agent via its JSON stream protocol instead of HTTP.
   - `OpenRouter`: Talks to the hosted [OpenRouter](https://openrouter.ai/) gateway (API key required).
-  - `Kilo`: Talks to the hosted [Kilo AI Gateway](https://kilo.ai/) (`https://ai-gateway.kilo.ai/api/v1`). Free models (`:free` ids, `kilo-auto/free`) work without an API key; everything else needs one. `Agents.Kilo.OrganizationId` optionally sends `X-KiloCode-OrganizationId`.
+  - `Kilo`: Talks to the hosted [Kilo AI Gateway](https://kilo.ai/) (`https://ai-gateway.kilo.ai/api/v1`). Free models (`:free` ids, `kilo-auto/free`) work without an API key; everything else needs one. Leave `Agents.Kilo.ApiKey` empty and set `Agents.Kilo.ApiKeyEnvironmentVariable` (e.g. `KILO_PAT_KEY`) to read the key from that environment variable instead. `Agents.Kilo.OrganizationId` optionally sends `X-KiloCode-OrganizationId`.
+  - `IBMBob`: Talks to [IBM Bob](https://bob.ibm.com/)'s inference API (`https://api.us-east.bob.ibm.com/inference/v1`, default model alias `premium`). An API key is required; leave `Agents.IBMBob.ApiKey` empty and set the `IBM_BOB_API_KEY` environment variable instead, so the key never sits in a config file. `Agents.IBMBob.TeamId`/`InstanceId` optionally send `x-team-id`/`x-instance-id` (a *General* key needs the team). If Bob's Cloudflare front blocks your network, `models` says so rather than reporting a bad key.
 - **Interactive and one-shot chat** (CLI): Start a REPL session, or pass `--prompt` for a single exchange.
 - **Rich streaming console UI** (CLI): Reasoning, tool status, and the answer itself render as live-updating boxed panels.
 - **Automatic model resolution**: Before every run, RedStar checks which model(s) are actually available or loaded on the server and fails fast with a clear error if ambiguous.
@@ -125,11 +126,15 @@ dotnet run --project RedStar.Cli -- chat --agent GoogleAI -p "hello"
 
 # Talk to the Kilo AI Gateway (free model, no key needed)
 dotnet run --project RedStar.Cli -- chat --agent Kilo -m kilo-auto/free -p "hello"
+
+# Talk to IBM Bob (key read from the IBM_BOB_API_KEY environment variable)
+dotnet run --project RedStar.Cli -- models --agent IBMBob
+dotnet run --project RedStar.Cli -- chat --agent IBMBob -p "hello"
 ```
 
 | Flag | Short | Applies to | Description |
 |---|---|---|---|
-| `--agent` | | `chat`, `models` | Which agent backend to talk to: `Unsloth` (default), `LMStudio`, `ClaudeCode`, `GoogleAI`, `OpenRouter`, or `Kilo`. |
+| `--agent` | | `chat`, `models` | Which agent backend to talk to: `Unsloth` (default), `LMStudio`, `ClaudeCode`, `GoogleAI`, `OpenRouter`, `Kilo`, or `IBMBob`. |
 | `--endpoint` | | `chat`, `models` | Base URL of the active agent's API. |
 | `--api-key` | | `chat`, `models` | Bearer API key for the active agent's API. |
 | `--model` | `-m` | `chat` | Model id to use for this call. |

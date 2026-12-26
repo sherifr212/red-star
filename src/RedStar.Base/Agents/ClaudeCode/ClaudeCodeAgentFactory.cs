@@ -50,4 +50,23 @@ public static class ClaudeCodeAgentFactory
         return chatClient.AsAIAgent(new ChatClientAgentOptions { ChatOptions = chatOptions }
             .WithInferenceLogging(documentStore));
     }
+
+    /// <summary>
+    /// Builds an <see cref="AIAgent"/> that uses the <c>claude</c> CLI as a plain model
+    /// (<see cref="ClaudeCodeModelChatClient"/>): the caller's messages and tool declarations go in, text and tool calls
+    /// come out, and nothing is kept between calls. <see cref="Create"/> builds Claude Code as an agent with its own
+    /// session and tools instead.
+    /// </summary>
+    /// <param name="modelId">Passed as <c>--model</c>; empty for the CLI's own default.</param>
+    public static AIAgent CreateModel(ClaudeCodeAgentOptions options, string modelId, string? instructions = null)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(modelId);
+
+        RedStarTelemetry.CreateLogger("RedStar.Base.Agents.ClaudeCode.ClaudeCodeAgentFactory")
+            .LogBuildingClaudeCodeAgent(modelId.Length == 0 ? "(CLI default)" : modelId, "model");
+
+        return new ClaudeCodeModelChatClient(new StatelessClaudeCodeProcessRunner(options, modelId))
+            .AsAIAgent(new ChatClientAgentOptions { ChatOptions = new ChatOptions { Instructions = instructions } });
+    }
 }

@@ -21,7 +21,8 @@ public sealed class KiloModelsClient : IModelsClient
     private readonly HttpClient _httpClient;
 
     /// <param name="httpClient">Transport to use. Caller owns its construction/lifetime.</param>
-    public KiloModelsClient(HttpClient httpClient, RedStarOptions options)
+    /// <param name="getEnvironmentVariable">Lookup override for tests; defaults to the process environment.</param>
+    public KiloModelsClient(HttpClient httpClient, RedStarOptions options, Func<string, string?>? getEnvironmentVariable = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentNullException.ThrowIfNull(options);
@@ -29,9 +30,10 @@ public sealed class KiloModelsClient : IModelsClient
         var kilo = options.Agents.Kilo;
         _httpClient = httpClient;
         _httpClient.BaseAddress = new Uri(EnsureTrailingSlash(kilo.BaseUrl));
-        if (!string.IsNullOrEmpty(kilo.ApiKey))
+        var apiKey = KiloHeaders.ResolveApiKey(kilo, getEnvironmentVariable);
+        if (apiKey is not null)
         {
-            _httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", kilo.ApiKey);
+            _httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         }
 
         foreach (var (name, value) in KiloHeaders.GetHeaders(kilo))

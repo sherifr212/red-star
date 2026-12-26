@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using RedStar.Base;
 using RedStar.Base.Agents.ClaudeCode;
 using RedStar.Base.Agents.GoogleAI;
+using RedStar.Base.Agents.IBMBob;
 using RedStar.Base.Agents.Kilo;
 using RedStar.Base.Agents.LMStudio;
 using RedStar.Base.Agents.OpenRouter;
@@ -69,6 +70,7 @@ internal static class ChatCommandHandler
         GoogleAIHttpClient? googleAIHttpClient = null,
         OpenRouterHttpClient? openRouterHttpClient = null,
         KiloHttpClient? kiloHttpClient = null,
+        IBMBobHttpClient? ibmBobHttpClient = null,
         Func<RedStarOptions, string, string?, AIAgent>? agentFactory = null,
         Func<RedStarOptions, IModelsClient>? modelsClientFactory = null,
         IAgentResponseExtractor? responseExtractor = null,
@@ -89,6 +91,7 @@ internal static class ChatCommandHandler
         var isGoogleAI = active.AgentName == AgentNames.GoogleAI;
         var isOpenRouter = active.AgentName == AgentNames.OpenRouter;
         var isKilo = active.AgentName == AgentNames.Kilo;
+        var isIBMBob = active.AgentName == AgentNames.IBMBob;
 
         // LM Studio's mcp.json servers are reachable only through its native /api/v1/chat (see
         // LMStudioNativeChatClient). Discovered only when the real LM Studio factory will be used -- tests that
@@ -128,6 +131,9 @@ internal static class ChatCommandHandler
                 : isKilo
                     ? (opts, modelId, instructions) => KiloAgentFactory.Create(
                         kiloHttpClient!.HttpClient, opts, modelId, instructions, documentStore)
+                : isIBMBob
+                    ? (opts, modelId, instructions) => IBMBobAgentFactory.Create(
+                        ibmBobHttpClient!.HttpClient, opts, modelId, instructions, documentStore)
                 : isLMStudio
                     ? (opts, modelId, instructions) => LMStudioAgentFactory.Create(
                         lmStudioHttpClient!.HttpClient, opts, modelId, instructions, lmStudioMcpPlugins, documentStore)
@@ -139,6 +145,7 @@ internal static class ChatCommandHandler
                 ? new GoogleAIAgentResponseExtractor()
                 : isOpenRouter ? new OpenRouterAgentResponseExtractor()
                 : isKilo ? new KiloAgentResponseExtractor()
+                : isIBMBob ? new IBMBobAgentResponseExtractor()
                 : isLMStudio ? new LMStudioAgentResponseExtractor() : new UnslothAgentResponseExtractor();
         modelsClientFactory ??= isClaudeCode
             ? static opts => new ClaudeCodeModelsClient()
@@ -148,11 +155,13 @@ internal static class ChatCommandHandler
                     ? opts => new OpenRouterModelsClient(openRouterHttpClient!.HttpClient, opts)
                 : isKilo
                     ? opts => new KiloModelsClient(kiloHttpClient!.HttpClient, opts)
+                : isIBMBob
+                    ? opts => new IBMBobModelsClient(ibmBobHttpClient!.HttpClient, opts)
                 : isLMStudio
                     ? opts => new LMStudioModelsClient(lmStudioHttpClient!.HttpClient, opts)
                     : opts => new ModelsClient(unslothHttpClient!.HttpClient, opts);
 
-        if (string.IsNullOrEmpty(active.ApiKey) && !isLMStudio && !isClaudeCode && !isGoogleAI && !isOpenRouter && !isKilo)
+        if (string.IsNullOrEmpty(active.ApiKey) && !isLMStudio && !isClaudeCode && !isGoogleAI && !isOpenRouter && !isKilo && !isIBMBob)
         {
             ConsoleOutput.Error.MarkupLine(
                 "[yellow]Warning: no API key configured.[/] Unsloth Studio requires a bearer token for /v1 calls.\n" +
@@ -183,6 +192,7 @@ internal static class ChatCommandHandler
                 ? options.Agents.GoogleAI.DefaultModel
                 : isOpenRouter ? options.Agents.OpenRouter.DefaultModel
                 : isKilo ? options.Agents.Kilo.DefaultModel
+                : isIBMBob ? options.Agents.IBMBob.DefaultModel
                 : isLMStudio ? options.Agents.LMStudio.DefaultModel : options.Agents.Unsloth.DefaultModel;
             var selection = await ResolveModelAsync(configuredDefault, isLMStudio, options, cancellationToken, modelsClientFactory);
             if (!selection.Succeeded)

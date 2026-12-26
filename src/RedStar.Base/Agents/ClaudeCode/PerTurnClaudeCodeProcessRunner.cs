@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-
 namespace RedStar.Base.Agents.ClaudeCode;
 
 /// <summary>
@@ -16,8 +14,7 @@ public sealed class PerTurnClaudeCodeProcessRunner(ClaudeCodeAgentOptions option
     private readonly string _sessionId = Guid.NewGuid().ToString();
     private bool _hasSentFirstTurn;
 
-    public async IAsyncEnumerable<string> SendAsync(
-        string userText, string? instructions, [EnumeratorCancellation] CancellationToken cancellationToken)
+    public IAsyncEnumerable<string> SendAsync(string userText, string? instructions, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(userText);
 
@@ -42,27 +39,7 @@ public sealed class PerTurnClaudeCodeProcessRunner(ClaudeCodeAgentOptions option
             arguments.Add(_sessionId);
         }
 
-        arguments.Add(userText);
-
-        var (process, standardErrorTask) = ClaudeCodeProcessLauncher.Start(options, arguments, redirectStandardInput: false);
-        using (process)
-        {
-            using var registration = cancellationToken.Register(() => ClaudeCodeProcessLauncher.TryKill(process));
-
-            string? line;
-            while ((line = await process.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false)) is not null)
-            {
-                yield return line;
-            }
-
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-
-            if (process.ExitCode != 0)
-            {
-                var standardError = await standardErrorTask.ConfigureAwait(false);
-                throw new ClaudeCodeProcessException(process.ExitCode, standardError);
-            }
-        }
+        return ClaudeCodeProcessLauncher.RunAsync(options, arguments, userText, cancellationToken);
     }
 
     /// <summary>Nothing persists between calls in this mode -- each turn's process is already fully
