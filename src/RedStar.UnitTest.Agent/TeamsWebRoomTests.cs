@@ -1,6 +1,7 @@
 using Microsoft.Playwright;
 
 using RedStar.Agent.Meetings;
+using RedStar.UnitTest.Agent.Fakes;
 
 namespace RedStar.UnitTest.Agent;
 
@@ -122,20 +123,6 @@ public sealed class TeamsWebRoomTests
         {
             Assert.True(i < 100, "It never happened.");
             await Task.Delay(100);
-        }
-    }
-
-    /// <summary>A test that needs the installed Edge.</summary>
-    private sealed class EdgeFactAttribute : FactAttribute
-    {
-        public EdgeFactAttribute()
-        {
-            var installed = new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles }
-                .Any(f => File.Exists(Path.Combine(Environment.GetFolderPath(f), "Microsoft", "Edge", "Application", "msedge.exe")));
-            if (!installed)
-            {
-                Skip = "Microsoft Edge is not installed.";
-            }
         }
     }
 }

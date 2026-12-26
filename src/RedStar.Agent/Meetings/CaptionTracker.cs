@@ -6,6 +6,16 @@ internal sealed record Caption(string Speaker, string Text);
 /// <summary>One settled line of the transcript. A later line with the same number replaces it (Teams revised the caption).</summary>
 internal sealed record TranscriptLine(int Number, DateTimeOffset At, string Speaker, string Text);
 
+/// <summary>Turns repeated readings of the captions on a meeting page into numbered transcript lines.</summary>
+internal interface ICaptionTracker
+{
+    /// <summary>Takes one reading and returns the lines that settled or were revised since the last one.</summary>
+    IReadOnlyList<TranscriptLine> Observe(IReadOnlyList<Caption> window, DateTimeOffset now);
+
+    /// <summary>The meeting is over: everything still open becomes a line.</summary>
+    IReadOnlyList<TranscriptLine> Flush(DateTimeOffset now);
+}
+
 /// <summary>
 /// Turns the page's sliding caption window into a transcript. Teams shows only the latest captions, rewrites the
 /// newest one while its speaker talks, and drops old ones, so every reading overlaps the one before.
@@ -15,21 +25,17 @@ internal sealed record TranscriptLine(int Number, DateTimeOffset At, string Spea
 /// list may reuse elements. The alignment with the most matching captions wins, and it tolerates a few that were
 /// reworded. A caption becomes a line once it stopped changing for <c>settle</c>; lines are numbered in order.
 /// </remarks>
-internal sealed class CaptionTracker(TimeSpan settle)
+internal sealed class CaptionTracker(TimeSpan settle) : ICaptionTracker
 {
     private const int MaxOpen = 200;
 
     private readonly List<Entry> _entries = [];
     private int _lines;
 
-    /// <summary>Takes one reading and returns the lines that settled or were revised since the last one.</summary>
     public IReadOnlyList<TranscriptLine> Observe(IReadOnlyList<Caption> window, DateTimeOffset now)
     {
-        var captions = window
-            .Select(c => new Caption(OneLine(c.Speaker) is { Length: > 0 } s ? s : "Unknown speaker", OneLine(c.Text)))
-            .Where(c => c.Text.Length > 0)
-            .ToList();
-        var overlap = Overlap(captions);
+        var captions = Normalize(window);
+        var overlap = Overlap(_entries, captions, (known, shown) => known.Speaker == shown.Speaker && SameText(known.Text, shown.Text));
         for (var i = 0; i < overlap; i++)
         {
             var known = _entries[_entries.Count - overlap + i];
@@ -44,7 +50,6 @@ internal sealed class CaptionTracker(TimeSpan settle)
         return Settle(now, settle);
     }
 
-    /// <summary>The meeting is over: everything still open becomes a line.</summary>
     public IReadOnlyList<TranscriptLine> Flush(DateTimeOffset now) => Settle(now, TimeSpan.Zero);
 
     private List<TranscriptLine> Settle(DateTimeOffset now, TimeSpan after)
@@ -73,16 +78,24 @@ internal sealed class CaptionTracker(TimeSpan settle)
         return settled;
     }
 
-    private int Overlap(List<Caption> captions)
+    internal static List<Caption> Normalize(IReadOnlyList<Caption> window) =>
+    [
+        .. window
+            .Select(c => new Caption(OneLine(c.Speaker) is { Length: > 0 } s ? s : "Unknown speaker", OneLine(c.Text)))
+            .Where(c => c.Text.Length > 0),
+    ];
+
+    /// <summary>How many of <paramref name="captions"/>, from the first, are the last ones of <paramref name="known"/>.</summary>
+    internal static int Overlap<T>(List<T> known, List<Caption> captions, Func<T, Caption, bool> same)
     {
         var best = 0;
         var bestMatches = 0;
-        for (var size = Math.Min(_entries.Count, captions.Count); size > 0; size--)
+        for (var size = Math.Min(known.Count, captions.Count); size > 0; size--)
         {
             var matches = 0;
             for (var i = 0; i < size; i++)
             {
-                matches += Same(_entries[_entries.Count - size + i], captions[i]) ? 1 : 0;
+                matches += same(known[known.Count - size + i], captions[i]) ? 1 : 0;
             }
 
             if (matches > bestMatches && matches >= size * 0.6)
@@ -94,20 +107,15 @@ internal sealed class CaptionTracker(TimeSpan settle)
         return best;
     }
 
-    private static bool Same(Entry known, Caption shown)
+    internal static bool SameText(string known, string shown)
     {
-        if (known.Speaker != shown.Speaker)
-        {
-            return false;
-        }
-
-        if (shown.Text.StartsWith(known.Text, StringComparison.OrdinalIgnoreCase) || known.Text.StartsWith(shown.Text, StringComparison.OrdinalIgnoreCase))
+        if (shown.StartsWith(known, StringComparison.OrdinalIgnoreCase) || known.StartsWith(shown, StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
-        var a = Words(known.Text);
-        var b = Words(shown.Text);
+        var a = Words(known);
+        var b = Words(shown);
         var smaller = Math.Min(a.Count, b.Count);
         return smaller >= 3 && a.Intersect(b).Count() >= smaller * 0.6;
     }

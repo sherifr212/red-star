@@ -15,12 +15,12 @@ namespace RedStar.Agent.Commands;
 internal sealed class MeetingSettings : ProviderSettings
 {
     [CommandArgument(0, "[invitation]")]
-    [Description("The Teams meeting link, or the invitation saved as an .eml or .ics file. Asked for when omitted.")]
+    [Description("The Teams or Google Meet link, or the invitation saved as an .eml or .ics file. Asked for when omitted.")]
     public string? Invitation { get; set; }
 }
 
 /// <summary>
-/// <c>redstar-agent meeting</c>: attends one Teams meeting as an openly named guest, keeps private notes on this machine and
+/// <c>redstar-agent meeting</c>: attends one Teams or Google Meet meeting as an openly named guest, keeps private notes on this machine and
 /// answers its owner's questions in this terminal. It does not go through <see cref="AgentRun"/>: no workspace tools, no
 /// sub-agents, no web page. See <see cref="MeetingRules"/>.
 /// </summary>
@@ -61,7 +61,7 @@ internal sealed class MeetingCommand(ProviderAgentBuilder providerAgentBuilder) 
                 var input = settings.Invitation;
                 if (string.IsNullOrWhiteSpace(input))
                 {
-                    err.Markup("Teams link, or path of the saved invitation (.eml, .ics): ");
+                    err.Markup("Teams or Google Meet link, or path of the saved invitation (.eml, .ics): ");
                     input = System.Console.ReadLine() ?? "";
                 }
 
@@ -88,8 +88,14 @@ internal sealed class MeetingCommand(ProviderAgentBuilder providerAgentBuilder) 
             err.MarkupLine("[grey]Everyone in the meeting sees the notetaker. Taking notes may need their consent: tell them.[/]");
             await WaitForStartAsync(invite, options, err, stop.Token).ConfigureAwait(false);
 
+            IMeetingRoom room = invite.App switch
+            {
+                MeetingApp.Teams => new TeamsWebRoom(options.BrowserChannel),
+                MeetingApp.GoogleMeet => new GoogleMeetWebRoom(options.BrowserChannel),
+                _ => throw new InvalidOperationException($"{invite.App} meetings can't be attended."),
+            };
             var session = new MeetingSession(
-                invite, new TeamsWebRoom(options.BrowserChannel), assistant, options, new TerminalOutput(err), folder);
+                invite, room, assistant, options, new TerminalOutput(err), folder);
             return await session.RunAsync(ReadInput(), stop.Token).ConfigureAwait(false) ? 0 : 1;
         }
         catch (OperationCanceledException)

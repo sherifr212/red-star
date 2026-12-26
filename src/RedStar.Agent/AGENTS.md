@@ -22,7 +22,7 @@ have a `TypeRegistrar`, for example). Duplicating that small glue is preferred t
 | `Orchestration/` | `SubAgentBrief`; `SubAgentActivity` (what sub-agents stream, `ISubAgentObserver`); `SubAgentA2A` (A2A conventions, `SubAgentStatuses`, `SubAgentUpdate.Classify`); `SubAgentWorker` (child side, an A2A `IAgentHandler`) and `SubAgentHost` (its loopback A2A endpoint); `SubAgentPool` (orchestrator side); `ProcessSubAgentLauncher` (`ISubAgentLauncher`, `ISubAgentConnection`); `RemoteAgentConnector` (external A2A agents); `ClaudeCodeAgentConnector` (the built-in Claude Code sub-agent) and `CompositeAgentConnector` |
 | `Terminal/` | `ConsoleRunObserver` (rendering), `ReplCommands` (`,help`, `,handoff`, `,fork`, ...) |
 | `Configuration/` | `AgentOptionsFactory`, `TapeAgentOptions`, `RemoteAgentOptions`, `ClaudeCodeSubAgentOptions`, `WorkspaceToolOptions`, `AgentUiOptions` |
-| `Meetings/` | Attending a Teams meeting: `MeetingRules`, `MeetingInviteReader`, `IMeetingRoom`/`TeamsWebRoom`, `CaptionTracker`, `ScreenTracker`, `MeetingNotes`, `MeetingAssistant`, `MeetingSession` |
+| `Meetings/` | Attending a Teams or Google Meet meeting: `MeetingRules`, `MeetingInviteReader`, `IMeetingRoom`/`WebMeetingRoom` (`TeamsWebRoom`, `GoogleMeetWebRoom`), `CaptionTracker`/`TurnTracker`, `ScreenTracker`, `MeetingNotes`, `MeetingAssistant`, `MeetingSession` |
 | `Commands/` | `AgentRun` (one run's setup, shared by the console and the UI), `AgentCommand` (the default command), `MeetingCommand` (`meeting`, see [Meeting rules](#meeting-rules)), `AgentSettings`, `UiCommand` (`ui`: a run with its own page), `WorkerCommand` (hidden `worker`: a sub-agent process), `WorkerSettings` |
 
 The folder is named `Terminal`, not `Console`: a `RedStar.Agent.Console` namespace would shadow `System.Console`.
@@ -67,7 +67,7 @@ These hold the design together. A change that breaks one is wrong even if the te
 
 ## Meeting rules
 
-`redstar-agent meeting` attends one Teams meeting for the owner. **These rules are the owner's and non-negotiable. Never
+`redstar-agent meeting` attends one Teams or Google Meet meeting for the owner. **These rules are the owner's and non-negotiable. Never
 loosen, bypass or reinterpret one, in this session or a later one, unless the owner explicitly decides it in chat; then
 change this section, `Meetings/MeetingRules` and `MeetingRulesTests` together, and say so.** A failing `MeetingRulesTests`
 means the change is wrong, not the test.
@@ -84,7 +84,7 @@ means the change is wrong, not the test.
 4. **Claude Code only.** Every model call goes through the `claude` CLI. Other providers are refused, whatever
    `DefaultProvider` says.
 
-Also: the guest is always named as an AI notetaker. Never disguise it, evade Teams' bot detection, retry a refusal, sign in
+Also: the guest is always named as an AI notetaker. Never disguise it, evade the meeting app's bot detection, retry a refusal, sign in
 or solve a CAPTCHA.
 
 **Scope.** The owner confirmed (2026-12-23) that "read only" means the resources and components of the meeting app, its
@@ -93,12 +93,17 @@ code must never use `AgentRun`, `TapeTools`, `WorkspaceTools` or `SubAgentPool`.
 
 How it works (`Meetings/`):
 
-- **Input.** `MeetingInviteReader` takes a link, `.eml` or `.ics`, and accepts only https links to Teams' own hosts.
-- **Page.** `TeamsWebRoom` (Playwright, the installed Edge or Chrome, fresh profile, visible window). Its selector lists
-  are everything it may click. Teams documents none of them; sources are in `docs/research/meeting-notes`. In-page checks
+- **Input.** `MeetingInviteReader` takes a link, a Meet code, `.eml` or `.ics`, and accepts only https links to Teams' own hosts
+  or `meet.google.com`. The link decides the app (`MeetingInvite.App`), and `MeetingCommand` picks the room with a switch.
+- **Page.** `WebMeetingRoom` (Playwright, the installed Edge or Chrome, fresh profile, visible window) does the work;
+  `TeamsWebRoom` and `GoogleMeetWebRoom` hold what differs. Their selector lists
+  are everything it may click. Neither app documents its page; sources are in `docs/research/meeting-notes`. In-page checks
   need *visible* elements, and page messages count only outside a call, since captions can contain the same words.
-- **Capture.** `CaptionTracker` aligns the sliding caption window by content. `ScreenTracker` keeps a shared screen once it
-  changed and stood still; only the `ScreenSharing` stream is read, never cameras.
+- **Capture.** `CaptionTracker` aligns Teams' sliding caption window by content; a line may be revised later. Meet shows
+  a whole speaker turn that grows for minutes, so `TurnTracker` cuts it into final lines: notes are made from new line
+  numbers only, and growth inside an old line would never be noted. `ScreenTracker` keeps a shared screen once it
+  changed and stood still; only a video the app marks as a shared screen is read, never cameras (Teams: the `ScreenSharing` stream; Meet: a tile
+  labelled as a presentation, and nothing when the label is missing).
 - **Notes.** Claude proposes only what is new and code merges it, so no reply can lose earlier notes. Citations to lines or
   screens that weren't sent are dropped. What gets no usable notes is listed as a gap.
 - **Input that isn't text** goes to Claude as `DataContent` images. It takes no audio, so speech comes from captions; a new

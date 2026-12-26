@@ -43,7 +43,9 @@ here are the executable form of that guide's invariants.
 | `SubAgentGrantAndActivityTests` | Tools granted per spawn: exactly what the sub-agent's model is offered and can use in the workspace, none without a grant, an ungrantable tool refusing the stage before anything starts, tools refused for an external agent, the worker reading its grant from the spawn environment; activity of parallel sub-agents reaching the pool's observer attributed per turn (with the delegating call id and the brief as sent) and never the reply; `SubAgentActivity` round-tripping |
 | `AgUiHostTests` | The run UI on the in-memory test server: the page without a token but every API with it (and the CSP), a turn streamed as AG-UI events (`RUN_STARTED`, `MESSAGES_SNAPSHOT`, `STATE_SNAPSHOT`, text, `RUN_FINISHED`) and recorded on the tape, client-sent history ignored, bad input and another thread refused, one turn at a time (409), tool calls and the plan streamed; `AgUiEventBridge` nesting parallel sub-agent turns under their run ids with prefixed tool ids, closing what they opened, and dropping events outside a run |
 | `MeetingRulesTests` | The owner's [meeting rules](../RedStar.Agent/AGENTS.md#meeting-rules): folder access list, refused locations, no tools or outgoing code, the room's member list, the guest's name, Claude Code only. Never adapt one to make a change pass |
-| `MeetingInviteReaderTests`, `MeetingCaptureTests`, `MeetingSessionTests` | Invitations (links, SafeLinks, `.ics`, `.eml`, hostile links); captions to lines and which screens are kept; a whole meeting on a scripted room and model |
+| `MeetingInviteReaderTests`, `MeetingCaptureTests`, `MeetingSessionTests` | Invitations (links, Meet codes, SafeLinks and Google redirects, `.ics`, `.eml`, hostile links); captions to lines and which screens are kept; a whole meeting on a scripted room and model |
+| `MeetingTurnTests` | `TurnTracker`: Meet's growing speaker turns cut into final lines that repeat and lose nothing when a turn is reworded or loses its beginning |
+| `GoogleMeetWebRoomTests` | The same as `TeamsWebRoomTests` for Meet: both captions layouts, no camera ever taken for a shared screen, refusals and redirects with nothing typed |
 | `TeamsWebRoomTests` | `TeamsWebRoom` in the installed Edge, headless, against a fake Teams page that logs every click and key. No network. Skipped without Edge. It can't show that Teams' real page still matches |
 | `MeetingProcessTests`, `MeetingClaudeTests` | The real executable's refusals; real Claude Code reading a shared picture |
 | `CategoryConventionTests` (in `TestCategories.cs`) | Every test class has exactly one known category (see [Test categories](#test-categories)) |
@@ -124,7 +126,7 @@ category or an unknown one, so a new test class must pick one (or add a category
 | `Orchestration` | `SubAgentWorkerTests`, `SubAgentPoolTests`, `ClaudeCodeSubAgentTests`, `SubAgentGrantAndActivityTests` | `Orchestration/`, `Tools/SubAgentTools`, `Commands/WorkerCommand` |
 | `Tools` | `WorkspaceToolsTests` | `Tools/Workspace`, `Tools/WorkspaceTools`, `Tools/TapeTools` dispatch |
 | `AgUi` | `AgUiHostTests` | `Ui/`, `Commands/UiCommand` |
-| `Meetings` | `MeetingRulesTests`, `MeetingInviteReaderTests`, `MeetingCaptureTests`, `MeetingSessionTests`, `TeamsWebRoomTests` | `Meetings/`, `Commands/MeetingCommand` |
+| `Meetings` | `MeetingRulesTests`, `MeetingInviteReaderTests`, `MeetingCaptureTests`, `MeetingTurnTests`, `MeetingSessionTests`, `TeamsWebRoomTests`, `GoogleMeetWebRoomTests` | `Meetings/`, `Commands/MeetingCommand` |
 | `Terminal` | `ConsoleRunObserverTests` | `Terminal/` |
 | `Configuration` | `AgentOptionsFactoryTests`, `ProviderAgentBuilderTests` | `Configuration/`, `ProviderAgentBuilder`, tracked `appsettings*.json` |
 | `Conventions` | `CategoryConventionTests` | this test project's structure |

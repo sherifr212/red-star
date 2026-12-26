@@ -21,7 +21,7 @@ A .NET 10 toolkit for talking to LLM backends through one abstraction: the Micro
 | --- | --- | --- |
 | `src/RedStar.Base` | library | The provider factories, models clients, options, `ChatSession`, telemetry surface and inference logging. |
 | `src/RedStar.Cli` | `redstar` (`build/RedStar.Cli.exe`) | Spectre.Console chat CLI: one-shot or REPL, a streaming multi-box UI, and a `models` command. |
-| `src/RedStar.Agent` | `redstar-agent` (`build/agent/RedStar.Agent.exe`) | A [tape.systems](https://tape.systems/)-style agent: append-only tape, anchors, handoffs, views. By default an orchestrator that delegates work over A2A to sub-agent child processes of itself or to external A2A agents. It and its sub-agents work in the run's directory with confined workspace tools (`fs_*`, `shell_run`), and `redstar-agent ui` gives one run its own AG-UI web page. `redstar-agent meeting` attends a Teams meeting and keeps private notes. |
+| `src/RedStar.Agent` | `redstar-agent` (`build/agent/RedStar.Agent.exe`) | A [tape.systems](https://tape.systems/)-style agent: append-only tape, anchors, handoffs, views. By default an orchestrator that delegates work over A2A to sub-agent child processes of itself or to external A2A agents. It and its sub-agents work in the run's directory with confined workspace tools (`fs_*`, `shell_run`), and `redstar-agent ui` gives one run its own AG-UI web page. `redstar-agent meeting` attends a Teams or Google Meet meeting and keeps private notes. |
 | `src/RedStar.UnitTest` | tests | Tests for `RedStar.Base`. |
 | `src/RedStar.UnitTest.Cli` | tests | Tests for `RedStar.Cli`. |
 | `src/RedStar.UnitTest.Agent` | tests | Tests for `RedStar.Agent`. |

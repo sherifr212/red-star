@@ -79,7 +79,7 @@ public sealed class MeetingSessionTests : IDisposable
         var model = new ScriptedChatClient(ScriptedChatClient.Text("Friday [L2]."), ScriptedChatClient.Text(Found), ScriptedChatClient.Text("sum"));
         var room = Talk(ends: false);
         var running = Session(model, room).RunAsync(_input.Reader, CancellationToken.None);
-        await _output.Until(() => _output.Alerts.Any(a => a.Contains("mentioned you")));
+        await _output.Until(() => _output.Alerts.Any(a => a.Contains("mentioned you")) && room.Reads > room.Readings.Count); // the slide is kept by then
 
         await _input.Writer.WriteAsync("when do we ship?");
         await _output.Until(() => _output.Answers.Count == 1);
@@ -93,6 +93,28 @@ public sealed class MeetingSessionTests : IDisposable
         Assert.True(room.Left);
         Assert.Contains("when do we ship?", model.Calls[0][^1].Text);
         Assert.Single(model.Calls[0][^1].Contents.OfType<DataContent>()); // what is on screen now comes along
+    }
+
+    [Fact]
+    public async Task GoogleMeet_WhatASpeakerAddsAfterTheirLineWasNoted_ReachesTheNotes()
+    {
+        var model = new ScriptedChatClient(ScriptedChatClient.Text(Found), ScriptedChatClient.Text("sum"));
+        _input.Writer.Complete();
+        var room = new Room
+        {
+            Readings =
+            {
+                Reading(["Dana: The launch moved."], null), Reading(["Dana: The launch moved."], null),
+                Reading(["Dana: The launch moved. Sam, please tell Lee."], null), new RoomReading(RoomState.Ended, false, []),
+            },
+        };
+
+        Assert.True(await Session(model, room, "https://meet.google.com/abc-defg-hij").RunAsync(_input.Reader, CancellationToken.None));
+
+        var transcript = await File.ReadAllTextAsync(Path.Combine(_folder, "transcript.md"));
+        Assert.Equal(2, transcript.Split('\n').Count(l => l.StartsWith("- ", StringComparison.Ordinal)));
+        Assert.Contains("L2", model.Calls[0][^1].Text);
+        Assert.Contains(_output.Alerts, a => a.Contains("mentioned you: Sam, please tell Lee. [L2]"));
     }
 
     [Fact]
@@ -131,12 +153,12 @@ public sealed class MeetingSessionTests : IDisposable
         Assert.Contains(_output.Alerts, a => a.Contains("Nothing was captured"));
     }
 
-    private MeetingSession Session(ScriptedChatClient model, Room room)
+    private MeetingSession Session(ScriptedChatClient model, Room room, string link = "https://teams.microsoft.com/meet/1")
     {
         var agent = model.AsAIAgent(new ChatClientAgentOptions { ChatOptions = new ChatOptions { Instructions = MeetingAssistant.Instructions(["Sam"]) } });
         var options = new MeetingOptions { OwnerName = "Sam", ScreenIntervalSeconds = 0 };
         return new MeetingSession(
-            new MeetingInvite(new Uri("https://teams.microsoft.com/meet/1"), "Launch"), room, new MeetingAssistant(agent, options.ContextTokens), options,
+            new MeetingInvite(new Uri(link), "Launch"), room, new MeetingAssistant(agent, options.ContextTokens), options,
             _output, _folder, poll: TimeSpan.FromMilliseconds(5), settle: TimeSpan.Zero);
     }
 
@@ -163,6 +185,8 @@ public sealed class MeetingSessionTests : IDisposable
         public List<RoomReading> Readings { get; } = [];
 
         public int Joins { get; private set; }
+
+        public int Reads => Volatile.Read(ref _next);
 
         public int CaptionTries { get; private set; }
 

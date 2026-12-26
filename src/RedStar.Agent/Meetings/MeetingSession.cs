@@ -45,7 +45,7 @@ internal sealed class MeetingSession
     private readonly TimeProvider _time;
     private readonly TimeSpan _poll;
     private readonly IReadOnlyList<string> _owner;
-    private readonly CaptionTracker _captions;
+    private readonly ICaptionTracker _captions;
     private readonly ScreenTracker _screenTracker;
     private readonly CancellationTokenSource _leave = new();
     private readonly SemaphoreSlim _notesGate = new(1, 1);
@@ -73,7 +73,8 @@ internal sealed class MeetingSession
         _tape = new Tape(new JsonlTapeStore(folder, time), TapeName);
         _time = time ?? TimeProvider.System;
         _poll = poll ?? TimeSpan.FromSeconds(1);
-        _captions = new CaptionTracker(settle ?? TimeSpan.FromSeconds(3));
+        var still = settle ?? TimeSpan.FromSeconds(3);
+        _captions = invite.App == MeetingApp.GoogleMeet ? new TurnTracker(still) : new CaptionTracker(still);
         _screenTracker = new ScreenTracker(TimeSpan.FromSeconds(options.ScreenIntervalSeconds));
         _owner = options.OwnerNames();
     }
@@ -176,7 +177,7 @@ internal sealed class MeetingSession
                         {
                             _output.Alert(
                                 "Live captions could not be turned on, so there is no speech to take notes from. Turn them on in the notetaker's own " +
-                                "browser window (More > Captions). The organizer may have switched them off for guests.");
+                                $"browser window ({(_invite.App == MeetingApp.GoogleMeet ? "Turn on captions" : "More > Captions")}). The organizer may have switched them off for guests.");
                         }
                     }
 
@@ -241,10 +242,12 @@ internal sealed class MeetingSession
         switch (state)
         {
             case RoomState.Lobby:
-                _output.Status("In the lobby. Someone in the meeting has to admit the notetaker; Teams may list it under suspected threats, because it is a bot.");
+                _output.Status("In the lobby. Someone in the meeting has to admit the notetaker" + (_invite.App == MeetingApp.GoogleMeet
+                    ? ", usually the host. Google Meet drops the request after a while."
+                    : "; Teams may list it under suspected threats, because it is a bot."));
                 break;
             case RoomState.NeedsOwner:
-                _output.Alert("Teams asks for something only you can give (a code or a check). Do it in the notetaker's browser window.");
+                _output.Alert("The meeting page asks for something only you can give (a code, a check or your consent). Do it in the notetaker's browser window.");
                 break;
             case RoomState.InMeeting:
                 _output.Status("In the meeting. Ask me anything here; ,help lists shortcuts. Nobody in the meeting sees this.");
@@ -253,7 +256,9 @@ internal sealed class MeetingSession
                 _output.Alert("This meeting only admits people who sign in, and the notetaker never signs in.");
                 break;
             case RoomState.Denied:
-                _output.Alert("The notetaker was not admitted.");
+                _output.Alert("The notetaker was not admitted." + (_invite.App == MeetingApp.GoogleMeet
+                    ? " Google Meet turns many automated guests away by itself, and a host can switch off asking to join."
+                    : ""));
                 break;
             case RoomState.Ended when entered:
                 _output.Status("The meeting is over for the notetaker.");

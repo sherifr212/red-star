@@ -32,6 +32,24 @@ Limits of the record:
   `gh-semaje-selectors`, `gh-meeting-bot-teams`, `gh-tfl-1554` and, for shared screens, `gh-vibeconf-812` (one
   project's report). No code was copied. **They have not been tried on a real meeting yet.**
 
+## Google Meet
+
+Looked up on 2026-12-24, when Meet was added.
+
+- **Way in: the same visible guest.** Someone without a Google account enters a name and asks to join, and a person in the
+  meeting lets them in (`google-meet-join`). The transcripts API (`google-meet-rest-artifacts`) needs the owner's Google sign-in
+  and gives a transcript after the meeting, so it doesn't fit the rules or live help.
+- **Refusals are likely.** A host can switch asking to join off, which also turns note-taking bots away automatically
+  (`google-meet-safety`). Bot projects report "You can't join this video call" for guests that aren't signed in
+  (`gh-attendee-meet-ui`, `gh-semaje-meet-driver`). They work around it by signing in; this agent doesn't.
+- **Captions** sit in a region labelled "Captions", one block per speaker turn that is rewritten as it grows
+  (`blog-anand-meet-captions`, `gh-anand-meet-fixture`). One layout has a "Captions and translation" button and the
+  shortcut `c` (`gh-attendee-meet-ui`).
+- **Shared screens.** Only the presentation's tile is labelled as one; projects that guessed by size captured cameras
+  (`gh-meetloaf-16`, `gh-aws-lma-1061`). So without the label nothing is captured.
+- That Meet cuts the beginning of a very long turn is an assumption, handled in case it does.
+- No code was copied. **None of this has been tried on a real Google Meet meeting yet.**
+
 ## Getting the invitation: four ideas
 
 Scores are 1 (bad) to 5 (good) and are judgments, not measurements. The weights put the owner's rules first.

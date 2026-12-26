@@ -15,7 +15,7 @@ internal sealed record ScreenImage(string Label, ReadOnlyMemory<byte> Data, stri
 /// become an action. Calls are independent, so the owner's question never waits for a notes run.
 /// </summary>
 /// <remarks>
-/// Meeting speech arrives as text, from Teams' captions: Claude Code takes images but no audio. A future source of
+/// Meeting speech arrives as text, from the meeting app's captions: Claude Code takes images but no audio. A future source of
 /// material (a local speech-to-text, a document) belongs here as another content part of <see cref="AskAsync"/>.
 /// </remarks>
 internal sealed partial class MeetingAssistant(AIAgent agent, int contextTokens)

@@ -43,6 +43,41 @@ public sealed class MeetingInviteReaderTests : IDisposable
     [InlineData("notes.txt")]
     public void AnythingElse_IsRefused(string input) => Assert.Throws<ArgumentException>(() => MeetingInviteReader.Read(input));
 
+    [Theory]
+    [InlineData("https://meet.google.com/abc-defg-hij")]
+    [InlineData("Join with Google Meet: https://meet.google.com/abc-defg-hij, or dial +1 555")]
+    [InlineData("meet.google.com/abc-defg-hij")]
+    [InlineData(" ABC-defg-hij ")]
+    [InlineData("https://www.google.com/url?q=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij&sa=D&ust=1")]
+    public void GoogleMeet_LinkOrCode_IsTheMeeting(string input)
+    {
+        var invite = MeetingInviteReader.Read(input);
+
+        Assert.Equal("https://meet.google.com/abc-defg-hij", invite.JoinUrl.AbsoluteUri.ToLowerInvariant());
+        Assert.Equal(MeetingApp.GoogleMeet, invite.App);
+        Assert.Equal(MeetingApp.Teams, MeetingInviteReader.Read(Short).App);
+    }
+
+    [Theory]
+    [InlineData("http://meet.google.com/abc-defg-hij")]
+    [InlineData("https://meet.google.com.evil.example/abc-defg-hij")]
+    [InlineData("https://meet.google.com/new")]
+    [InlineData("https://meet.google.com/abc-defg-hij/../../landing")]
+    [InlineData("https://www.google.com/url?q=https://evil.example/abc-defg-hij")]
+    [InlineData("https://www.google.com/search?q=https://meet.google.com/abc-defg-hij")]
+    public void GoogleMeet_AnythingElse_IsRefused(string input) => Assert.Throws<ArgumentException>(() => MeetingInviteReader.Read(input));
+
+    [Fact]
+    public void GoogleCalendarFile_GivesItsOwnMeeting()
+    {
+        var invite = MeetingInviteReader.Read(File("g.ics", Calendar(
+            "SUMMARY:Sync", "DTSTART;TZID=Europe/Berlin:20270115T140000", "X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij",
+            "DESCRIPTION:Last time: https://meet.google.com/xyz-xyzx-xyz\\nJoin: https://meet.google.com/abc-defg-hij?hs=224")));
+
+        Assert.Equal(new Uri("https://meet.google.com/abc-defg-hij"), invite.JoinUrl);
+        Assert.Equal(new DateTimeOffset(2027, 1, 15, 13, 0, 0, TimeSpan.Zero), invite.Start);
+    }
+
     [Fact]
     public void TwoMeetings_AreNotGuessedBetween()
     {

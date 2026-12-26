@@ -27,7 +27,7 @@ internal sealed class MeetingOptions
     /// <summary>How long before the invitation's start time to join.</summary>
     public int JoinEarlyMinutes { get; set; } = 1;
 
-    /// <summary>How long to wait to be let in. Teams itself drops a guest from the lobby after 30 minutes.</summary>
+    /// <summary>How long to wait to be let in. Teams itself drops a guest from the lobby after 30 minutes, Google Meet sooner.</summary>
     public int LobbyTimeoutMinutes { get; set; } = 30;
 
     /// <summary>Leave after this long without any caption.</summary>

@@ -66,8 +66,8 @@ app.Configure(config =>
     // One run with its own web UI (AG-UI over loopback).
     config.AddCommand<UiCommand>(UiCommand.Name).WithDescription("Run the agent with its own web UI for this run.");
 
-    // Attends one Teams meeting for its owner: local, read-only, silent (Meetings/MeetingRules).
-    config.AddCommand<MeetingCommand>(MeetingCommand.Name).WithDescription("Attend a Teams meeting as a visible guest and keep private, local notes.");
+    // Attends one Teams or Google Meet meeting for its owner: local, read-only, silent (Meetings/MeetingRules).
+    config.AddCommand<MeetingCommand>(MeetingCommand.Name).WithDescription("Attend a Teams or Google Meet meeting as a visible guest and keep private, local notes.");
 
     // A sub-agent process, started by an orchestrator over stdin/stdout -- not for interactive use.
     config.AddCommand<WorkerCommand>(ProcessSubAgentLauncher.WorkerCommandName).IsHidden();
